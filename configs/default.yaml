@@ -10,7 +10,7 @@ paths:
 
 data:
   repo_id: nebius/SWE-agent-trajectories
-  shards: [0, 1]        # which of the 12 parquet shards to use; null = all (~1.1 GB)
+  shards: null          # which of the 12 parquet shards to use (e.g. [0, 1]); null = all (~1.1 GB)
   max_runs: null        # optional stratified subsample (by instance) after parsing
   min_steps: 2          # drop runs with fewer parsed steps
 

@@ -33,7 +33,7 @@ def build_runs_table(raw_files: list[Path], min_steps: int = 2) -> pd.DataFrame:
         for batch in tqdm(pf.iter_batches(batch_size=500, columns=RAW_COLUMNS),
                           total=int(np.ceil(pf.metadata.num_rows / 500)), desc=f.name):
             for r in batch.to_pylist():
-                steps, issue = parse_trajectory(r["trajectory"] or [])
+                steps, issue = parse_trajectory(r["trajectory"] or [], r["instance_id"])
                 if len(steps) < min_steps:
                     continue
                 rows.append({
@@ -50,6 +50,8 @@ def build_runs_table(raw_files: list[Path], min_steps: int = 2) -> pd.DataFrame:
                     "viewed_files": [s.viewed_file or "" for s in steps],
                     "edited_files": [s.edited_file or "" for s in steps],
                     "test_passed": [s.test_passed for s in steps],
+                    "no_match": [s.no_match for s in steps],
+                    "success_msg": [s.success_msg for s in steps],
                 })
     df = pd.DataFrame(rows)
     df.insert(0, "run_id", np.arange(len(df)))

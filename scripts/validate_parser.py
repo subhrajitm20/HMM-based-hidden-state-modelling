@@ -40,7 +40,7 @@ lines = ["# Parser validation", "",
          "Mark the `ok?` column with x if the parsed action/error is wrong, and note why.", ""]
 for i in idx:
     r = table.slice(int(i), 1).to_pylist()[0]
-    steps, _ = parse_trajectory(r["trajectory"])
+    steps, _ = parse_trajectory(r["trajectory"], r["instance_id"])
     msgs = [m for m in r["trajectory"] if m["role"] in ("user", "ai")]
     ai = [(j, m) for j, m in enumerate(msgs) if m["role"] == "ai"]
     lines += [f"## {r['instance_id']} | {r['model_name']} | solved={r['target']}", "",

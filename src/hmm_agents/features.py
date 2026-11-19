@@ -38,7 +38,9 @@ def behavior_features(row: pd.Series, t: int) -> dict[str, float]:
         "repeat_cmds": len(cmds) - len(set(cmds)),
         "n_viewed_files": len({f for f in row["viewed_files"][:t] if f}),
         "n_edited_files": len({f for f in row["edited_files"][:t] if f}),
-        "any_test_passed": float(any(row["test_passed"][:t])),
+        # "passed" = a test suite passed OR the agent's script printed a success message
+        # (exp01 / dev_docs/02_parser_revamp.md, decision 3).
+        "any_test_passed": float(any(row["test_passed"][:t]) or any(row["success_msg"][:t])),
         "first_edit_step": (edits[0] + 1) if edits else t + 1,
         "has_edited": float(bool(edits)),
         **{f"frac_{a}": sum(x == a for x in acts) / t for a in ACTIONS},

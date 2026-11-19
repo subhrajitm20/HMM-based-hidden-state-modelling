@@ -3,7 +3,7 @@ Can HMMs model hidden states in AI agents, and predict failure early?
 
 CSE 250A project. We convert SWE-agent trajectories
 ([nebius/SWE-agent-trajectories](https://huggingface.co/datasets/nebius/SWE-agent-trajectories),
-80k runs, CC BY 4.0) into discrete action symbols, fit one unsupervised
+80k runs, CC BY 4.0) into discrete action symbols (6 actions × ok/err), fit one unsupervised
 categorical HMM with Baum-Welch, interpret its states, and use forward-filtered
 state probabilities + behavior features in a logistic regression that predicts
 failure from the first *t* steps. See `CSE250A Project Proposal.pdf`.
@@ -18,7 +18,7 @@ python -m venv .venv
 # macOS/Linux:           source .venv/bin/activate
 pip install -r requirements.txt
 pip install -e .          # makes `import hmm_agents` work everywhere
-pytest                    # 28 tests, a few seconds
+pytest                    # 71 tests, a few seconds
 ```
 
 ## Run the pipeline
@@ -26,7 +26,7 @@ pytest                    # 28 tests, a few seconds
 Every script reads `configs/default.yaml` (override with `--config configs/<yours>.yaml`).
 
 ```bash
-python scripts/01_download.py              # shards listed in config (default 2 of 12); --all for 1.1 GB
+python scripts/01_download.py              # shards listed in config (default: all 12, ~1.1 GB)
 python scripts/02_preprocess.py            # parse -> data/processed/runs.parquet + splits
 python scripts/03_train_hmm.py             # Baum-Welch for each K, pick K on validation
 python scripts/04_interpret.py             # Viterbi, state occupancy, transition diffs
@@ -35,14 +35,16 @@ python scripts/05_early_prediction.py --eval-split test   # ONLY for the final r
 python scripts/validate_parser.py --n 20   # sheet for the manual parser check
 ```
 
-On 2 shards the whole pipeline takes about 3 minutes on a laptop.
+Preprocessing all 12 shards takes about 2 minutes.
+
+Design log and current status: `dev_docs/` (start at `00_intro.md`) and `CLAUDE.md`.
 
 ## Layout
 
 ```
 configs/default.yaml        all knobs (shards, split fractions, K grid, prefixes)
 src/hmm_agents/
-  parsing.py                trajectory -> steps -> 10 symbols (action x {ok, err})   <- validate by hand
+  parsing.py                trajectory -> steps -> 12 symbols (action x {ok, err})   <- validate by hand
   data.py                   download shards, build per-run table
   splits.py                 instance-grouped, outcome-stratified splits
   hmm.py                    from-scratch categorical HMM (scaled forward/backward, Baum-Welch,
@@ -51,7 +53,9 @@ src/hmm_agents/
   viz.py                    report figures
 scripts/                    numbered pipeline steps (see above)
 tests/                      brute-force + hmmlearn checks of the HMM, parser and split tests
-docs/                       parser validation sheets, notes
+docs/                       parser validation sheets
+dev_docs/                   numbered design log (intro, setup, parser revamp, ...)
+scripts/experiments/        one-off experiments (exp01_parser_decisions.py, ...)
 data/ models/ results/      generated, git-ignored
 ```
 
