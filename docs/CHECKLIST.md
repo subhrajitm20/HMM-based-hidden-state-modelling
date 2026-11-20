@@ -35,8 +35,13 @@ limitations audit of 2026-11-19.
       Whether the HMM beats it is tested in item 7 *(C7)*
 - [x] **6. Provenance and scope**: git commit and data hash in every experiment config;
       per-acting-model cohort in the harness *(E10, E11)*
-- [ ] **7. Re-confirm the trap-history result under the protocol** (CV on train, then
-      one val comparison): `configs/experiments/confirm_trap_features.yaml`, **ready to run**
+- [x] **7. Re-confirm the trap-history result under the protocol** (`dev_docs/10`).
+      Primary confirmed (CV +0.014, val +0.021 at t=10); secondary not supported: the HMM
+      features are equivalent to `ngram+behavior`
+- [ ] **7b. Diagnostics (CV): HMM vs n-gram.** `ngram+behavior` with `fit_on: clf_train`
+      (same data budget); `hmm_hist+ngram+behavior` (does the HMM add over n-grams?);
+      cross-fitted HMM so the LR can use all train runs
+- [x] Harness fix: within-fold AUROC and trade-off for CV predictions (`dev_docs/10`)
 
 ## Phase 2: make the HMM baseline sound
 

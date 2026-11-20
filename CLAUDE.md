@@ -70,12 +70,12 @@ scripts/compare.py          paired comparison of any two <exp_dir>:<method>
 scripts/validate_parser.py  writes docs/parser_validation.md (20-run sheet to check by hand)
 scripts/experiments/        one-off experiments (expNN_*.py), output to results/experiments/
 tests/                      pytest; HMM checked against brute force and hmmlearn; parser cases
-dev_docs/                   numbered design log (00 intro, 01 setup, 02 parser, 03 first run, 04 frozen splits, 05 baseline, 06 eval harness, 07 calibration + restarts, 08 trap history, 09 model interface + runner, …)
+dev_docs/                   numbered design log (00 intro, 01 setup, 02 parser, 03 first run, 04 frozen splits, 05 baseline, 06 eval harness, 07 calibration + restarts, 08 trap history, 09 model interface + runner, 10 CV confirmation, …)
 data/ models/ results/      generated, git-ignored; experiments in results/<exp>/<split>/
 ```
 
 Run things with `.venv/bin/python` (Python 3.14 venv, package installed with `pip install -e .`).
-`pytest` runs 93 tests in about 4 s. `02_preprocess.py` on all shards takes about 2 min.
+`pytest` runs 95 tests in about 4 s. `02_preprocess.py` on all shards takes about 2 min.
 
 ## Vocabulary
 
@@ -125,6 +125,13 @@ Done:
   - the fixed-cohort decline is fixed;
   - stopping 10% at t=10 loses 2.3% of successes (vs 3.4%) and saves 18% of compute;
   - caveat: correlated history features make individual coefficients unstable.
+- **Protocol CV re-confirmation** (`dev_docs/10`, `results/confirm_trap_features/cv/`):
+  `hmm_hist+behavior` beats `behavior` at t=10 (+0.014 [+0.001, +0.027]), but
+  **`ngram+behavior` is as good or better** (−0.022 at t=20 for the HMM). The HMM's
+  predictive gain is matched by bigram counts (data-budget caveat: the n-gram LR gets 2×
+  the data). CV pooling bug fixed (AUROC within folds).
+  **Val confirmation** (once, logged): primary +0.021 [+0.006, +0.036]; hmm_hist+beh vs
+  ngram+beh a tie at every t. Item 7 closed.
 - Switched to all 12 shards. `data/processed/runs.parquet` was rebuilt with the final parser.
 - exp01 settled two parser decisions (empty search = error; "passed" = suite OR success
   message). Neither affects prediction.
@@ -149,8 +156,8 @@ Not done / caveats:
 ## Next steps
 
 **The to-do list is `docs/CHECKLIST.md`.** Work it top to bottom and tick items there; don't
-keep a second list here. Current item: **7. Re-confirm trap-history features under the protocol**
-(`configs/experiments/confirm_trap_features.yaml`: `--mode cv` first, then `--mode val` once).
+keep a second list here. Current item: **7b. HMM vs n-gram diagnostics** (CV only): equal data budget, HMM on top
+of n-grams, cross-fitted HMM. Item 7 is closed (`dev_docs/10`).
 **All work follows `docs/PROTOCOL.md`** (signed off): develop by CV inside train, val only
 for pre-declared confirmations (logged), test once.
 Principle: make the comparison correct before making the models better. The HMM is the
@@ -158,8 +165,10 @@ main baseline that later models (LightGBM, hazard, HSMM, GRU, neural HMM) will b
 against.
 
 Key context for upcoming items:
-- The baseline to beat is `hmm_hist+behavior` (`dev_docs/08`), but it was found on val and
-  must be re-confirmed under the protocol.
+- The baselines to beat are **`ngram+behavior` and `hmm_hist+behavior`** (`dev_docs/10`).
+  Any new model must beat the n-gram baseline, not just behaviour features.
+- In CV mode, AUROC is computed within folds (pooled out-of-fold AUROC is biased by
+  fold-specific intercepts). Use `--rescore` to re-score saved predictions.
 - K=8 wins only because it is the grid maximum. EM finds the K ≥ 6 optimum in 1/10
   restarts (`dev_docs/07`, `docs/PROGRESS.md` Q2).
 - Don't fit separate HMMs for successful and failing runs (their states aren't
@@ -175,10 +184,8 @@ the leakage check (`dev_docs/09`). `05_early_prediction.py` is pre-protocol lega
 Any model writes a predictions table `method, run_id, instance_id, t, p_fail, fail,
 n_steps` (only runs with n_steps > t) to `results/<exp>/<split>/predictions.parquet`;
 `evaluate.evaluate_experiment` / `print_report` / `paired_diff` do the rest. Claims of
-"A beats B" need the **paired** CI (`scripts/run_experiment.py   THE way to produce results: <exp.yaml> --mode cv|val|test
-configs/experiments/        experiment files (models, pre-declared claim, paired comparisons)
-configs/folds.csv           committed frozen 5-fold CV assignment of train issues (00b_make_folds.py)
-scripts/compare.py` or `paired.csv`) to exclude 0.
+"A beats B" need the **paired** CI (`scripts/compare.py` or `paired.csv`) to exclude 0
+at the primary endpoint (t=10; `docs/PROTOCOL.md` §5).
 LRs used `class_weight="balanced"` up to dev_docs/06 (Brier worse than prior); now
 `early.class_weight: null` (calibrated), dev_docs/07.
 

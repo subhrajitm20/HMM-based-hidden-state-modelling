@@ -171,7 +171,30 @@ scored identically. *Details: `dev_docs/06_evaluation_harness.md`.*
    and saves 18% of the remaining compute.
 
 Current best (val): **`hmm_hist+behavior`**, AUROC 0.703 at t=10 and 0.757 at t=30.
-*Details: `dev_docs/08_trap_history_features.md`.*
+
+6. **Re-checking it properly** (`docs/PROTOCOL.md`, `dev_docs/10`). That result was found
+   by looking at val, so we re-tested it by cross-validation inside the training data,
+   which played no part in the design. Two new things made this test fairer:
+   - every model now gets the same training data;
+   - there's a new, simple baseline that just counts how often each symbol and each pair
+     of consecutive symbols occurred (an **n-gram** summary).
+
+   Results:
+   - **Confirmed:** trap-history HMM features beat behaviour features, +0.014 AUROC at t=10
+     with the interval above 0, and the gap grows at larger t.
+   - **But** the simple n-gram summary does just as well, and slightly better at t=20.
+     So, *for prediction*, everything the HMM features add can also be got by counting
+     symbol pairs. The HMM's distinctive value is that its states have **names**
+     (traps), which the 156 n-gram weights don't. Part of the n-gram's edge may be data:
+     its classifier trained on twice as many runs as the HMM model's, because the HMM
+     model gives half its data to the HMM. That is the next thing to check.
+
+   The one pre-declared val check agreed: the HMM beats behaviour (+0.021 at t=10), and
+   it ties with the n-gram summary at every t.
+
+Current best: **`ngram+behavior`** ≈ **`hmm_hist+behavior`**: AUROC ≈ 0.68 (CV) / 0.70
+(val) at t=10.
+*Details: `dev_docs/08_trap_history_features.md`, `dev_docs/10_confirm_trap_features_cv.md`.*
 
 ## 10. Status
 
@@ -181,7 +204,7 @@ Current best (val): **`hmm_hist+behavior`**, AUROC 0.703 at t=10 and 0.757 at t=
 - An HMM that finds reproducible, nameable failure traps.
 - An evaluation harness with confidence intervals.
 - Calibrated predictions.
-- HMM features that measurably improve early prediction.
+- HMM features that measurably improve early prediction over behaviour features (matched, not beaten, by an n-gram baseline).
 
 **Known weak spots**
 - HMM training is fragile: only 1 of 10 random starts finds the best solution at K=8.

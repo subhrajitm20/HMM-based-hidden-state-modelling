@@ -66,15 +66,31 @@ def _score_groups(score: np.ndarray) -> tuple[sparse.csr_matrix, int]:
     return G, U
 
 
-def weighted_auroc(score: np.ndarray, y: np.ndarray, W: np.ndarray) -> np.ndarray:
-    """AUROC (ties count 1/2, as in sklearn) for each row of weights W (B x n)."""
-    W = np.atleast_2d(W)
+def _auroc_num_den(score, y, W):
     G, _ = _score_groups(score)
     pos = _group_sum(W * y, G)              # B x U (weight of positives per score)
     neg = _group_sum(W * (1 - y), G)
     neg_below = np.cumsum(neg, axis=1) - neg
-    num = (pos * (neg_below + 0.5 * neg)).sum(axis=1)
-    den = pos.sum(axis=1) * neg.sum(axis=1)
+    return (pos * (neg_below + 0.5 * neg)).sum(axis=1), pos.sum(axis=1) * neg.sum(axis=1)
+
+
+def weighted_auroc(score: np.ndarray, y: np.ndarray, W: np.ndarray,
+                   strata: np.ndarray | None = None) -> np.ndarray:
+    """AUROC (ties count 1/2, as in sklearn) for each row of weights W (B x n).
+
+    strata: if given (CV fold of each row), only pairs WITHIN the same stratum are
+    compared. Needed for pooled out-of-fold predictions: each fold's model has its own
+    intercept, which is anti-correlated with the held-out fold's fail rate, and pooling
+    across folds then biases AUROC downward (dev_docs/10)."""
+    W = np.atleast_2d(W)
+    if strata is None:
+        num, den = _auroc_num_den(score, y, W)
+    else:
+        num = den = 0.0
+        for s in np.unique(strata):
+            m = strata == s
+            n_, d_ = _auroc_num_den(score[m], y[m], W[:, m])
+            num, den = num + n_, den + d_
     with np.errstate(invalid="ignore", divide="ignore"):
         return np.where(den > 0, num / den, np.nan)
 
@@ -113,23 +129,30 @@ def issue_bootstrap_weights(instance_ids: np.ndarray, n_boot: int, seed: int,
 # Metric tables
 # ---------------------------------------------------------------------------
 
+# s = per-row CV fold (or None). AUROC is computed within folds; AUPRC and Brier are
+# pooled (Brier is per-row; AP has no standard within-stratum form, and the fold-
+# intercept bias it suffers is small for the models compared here).
 METRICS = {
-    "auroc": lambda p, y, W: weighted_auroc(p, y, W),
-    "auprc_success": lambda p, y, W: weighted_average_precision(1 - p, 1 - y, W),
-    "brier": lambda p, y, W: weighted_brier(p, y, W),
+    "auroc": lambda p, y, W, s=None: weighted_auroc(p, y, W, s),
+    "auprc_success": lambda p, y, W, s=None: weighted_average_precision(1 - p, 1 - y, W),
+    "brier": lambda p, y, W, s=None: weighted_brier(p, y, W),
 }
 
 
+def _strata(g: pd.DataFrame) -> np.ndarray | None:
+    return g["fold"].to_numpy() if "fold" in g.columns else None
+
+
 def _point_and_boot(g: pd.DataFrame, n_boot: int, seed: int) -> dict[str, float]:
-    p, y = g["p_fail"].to_numpy(float), g["fail"].to_numpy(float)
+    p, y, s = g["p_fail"].to_numpy(float), g["fail"].to_numpy(float), _strata(g)
     ones = np.ones((1, len(p)))
     out = {}
     boots = {m: [] for m in METRICS}
     for W in issue_bootstrap_weights(g["instance_id"].to_numpy(), n_boot, seed):
         for m, f in METRICS.items():
-            boots[m].append(f(p, y, W))
+            boots[m].append(f(p, y, W, s))
     for m, f in METRICS.items():
-        out[m] = float(f(p, y, ones)[0])
+        out[m] = float(f(p, y, ones, s)[0])
         b = np.concatenate(boots[m]) if boots[m] else np.array([np.nan])
         out[f"{m}_lo"], out[f"{m}_hi"] = np.nanpercentile(b, [2.5, 97.5])
     out["auprc_fail"] = float(weighted_average_precision(p, y, ones)[0])
@@ -187,7 +210,7 @@ def paired_diff(pred: pd.DataFrame, method_a: str, method_b: str, n_boot: int = 
     if wide.isna().any().any():
         raise ValueError("methods were scored on different runs; cannot pair them")
     meta_cols = ["instance_id", "fail", "n_steps"] + \
-        (["model_name"] if "model_name" in sub.columns else [])
+        [c for c in ("model_name", "fold") if c in sub.columns]
     meta = sub.drop_duplicates(["run_id", "t"]).set_index(["run_id", "t"])[meta_cols]
     both = wide.join(meta).reset_index().assign(method="pair", p_fail=0.0)
     rows = []
@@ -195,17 +218,17 @@ def paired_diff(pred: pd.DataFrame, method_a: str, method_b: str, n_boot: int = 
             ["cohort", "t"], sort=True):
         if g["fail"].nunique() < 2:
             continue
-        y = g["fail"].to_numpy(float)
+        y, s = g["fail"].to_numpy(float), _strata(g)
         pa, pb = g[method_a].to_numpy(float), g[method_b].to_numpy(float)
         ones = np.ones((1, len(y)))
         row = {"cohort": cohort, "t": t, "n_runs": len(g), "a": method_a, "b": method_b}
         boots = {m: [] for m in METRICS}
         for W in issue_bootstrap_weights(g["instance_id"].to_numpy(), n_boot, seed):
             for m, f in METRICS.items():
-                boots[m].append(f(pb, y, W) - f(pa, y, W))
+                boots[m].append(f(pb, y, W, s) - f(pa, y, W, s))
         for m, f in METRICS.items():
             b = np.concatenate(boots[m])
-            row[f"d_{m}"] = float(f(pb, y, ones)[0] - f(pa, y, ones)[0])
+            row[f"d_{m}"] = float(f(pb, y, ones, s)[0] - f(pa, y, ones, s)[0])
             row[f"d_{m}_lo"], row[f"d_{m}_hi"] = np.nanpercentile(b, [2.5, 97.5])
             row[f"p_b_better_{m}"] = float(np.mean(b < 0 if m == "brier" else b > 0))
         rows.append(row)
@@ -213,16 +236,21 @@ def paired_diff(pred: pd.DataFrame, method_a: str, method_b: str, n_boot: int = 
 
 
 def tradeoff(pred: pd.DataFrame, stop_fracs=(0.05, 0.1, 0.2, 0.3, 0.5)) -> pd.DataFrame:
-    """Stop the riskiest q of runs alive at t. Compute = remaining steps (n_steps - t)."""
+    """Stop the riskiest q of runs alive at t. Compute = remaining steps (n_steps - t).
+    With a `fold` column (CV), the riskiest q is taken within each fold, since each
+    fold's model would be deployed on its own."""
     rows = []
     for (method, t), g in pred.groupby(["method", "t"], sort=True):
         fail = g["fail"].to_numpy(bool)
         remaining = (g["n_steps"] - t).to_numpy(float)
-        order = np.argsort(-g["p_fail"].to_numpy(float), kind="stable")
+        p = g["p_fail"].to_numpy(float)
+        strata = g["fold"].to_numpy() if "fold" in g.columns else np.zeros(len(g))
         for q in stop_fracs:
-            k = int(round(q * len(g)))
             stop = np.zeros(len(g), bool)
-            stop[order[:k]] = True
+            for s_ in np.unique(strata):
+                idx = np.flatnonzero(strata == s_)
+                stop[idx[np.argsort(-p[idx], kind="stable")[:int(round(q * len(idx)))]]] = True
+            k = int(stop.sum())
             rows.append({
                 "method": method, "t": t, "stop_frac": q, "n_stopped": k,
                 "fail_rate": fail.mean(),

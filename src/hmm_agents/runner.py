@@ -178,9 +178,19 @@ def run_experiment(exp: dict, cfg: dict, mode: str, final: bool = False,
         print("   prefix-invariance check passed")
 
     pred = pd.concat(preds, ignore_index=True)
+    if mode == "cv":  # within-fold AUROC / trade-off (dev_docs/10)
+        pred["fold"] = pred["instance_id"].map(load_folds(ROOT / cfg["split"]["folds_file"]))
     pred.to_parquet(out / "predictions.parquet", index=False)
     if coefs:
         pd.concat(coefs, ignore_index=True).to_csv(out / "coefficients.csv", index=False)
+    score_predictions(pred, exp, cfg, mode, out, n_boot, prov, configs, prefixes)
+    return out
+
+
+def score_predictions(pred, exp, cfg, mode, out, n_boot, prov=None, configs=None,
+                      prefixes=None) -> None:
+    """Score a predictions table and write metrics / tradeoff / paired / config."""
+    seed, ev = cfg["seed"], cfg["eval"]
 
     # in CV every issue is a train issue, so seen/unseen-repo cohorts are meaningless
     seen = None if mode == "cv" else training_repos(ROOT / cfg["split"]["file"])
@@ -198,4 +208,19 @@ def run_experiment(exp: dict, cfg: dict, mode: str, final: bool = False,
                         "models": configs, "prefixes": prefixes, "n_boot": n_boot,
                         "leakage_check": "passed"}, f, sort_keys=False)
     print_report(metrics, trade, paired)
+
+
+def rescore(exp: dict, cfg: dict, mode: str, n_boot: int | None = None) -> Path:
+    """Re-score saved predictions (e.g. after a harness fix) without refitting.
+    Provenance of the original fit is kept; the rescoring is noted in config.yaml."""
+    out = cfg["paths"]["results"] / exp["name"] / mode
+    pred = pd.read_parquet(out / "predictions.parquet")
+    if mode == "cv":
+        pred["fold"] = pred["instance_id"].map(load_folds(ROOT / cfg["split"]["folds_file"]))
+    with open(out / "config.yaml", encoding="utf-8") as f:
+        old = yaml.safe_load(f)
+    n_boot = cfg["eval"]["n_boot"] if n_boot is None else n_boot
+    prov = {**old["provenance"], "rescored_at": provenance(cfg)["timestamp"],
+            "rescored_commit": provenance(cfg)["git_commit"]}
+    score_predictions(pred, exp, cfg, mode, out, n_boot, prov, old["models"], old["prefixes"])
     return out

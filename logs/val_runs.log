@@ -1,0 +1,1 @@
+2026-11-19T21:27:29	scz	exp=confirm_trap_features	commit=b94b5fb+dirty	claim='Primary (t=10, alive, paired CI excludes 0): hmm_hist+behavior beats behavior. Secondary: hmm_hist+behavior beats ngram+behavior (the HMM is more than an n-gram summary); ngram+behavior vs behavior.'

@@ -97,3 +97,26 @@ def test_agent_cohorts_when_model_name_present():
     assert {"agent=a", "agent=b"} <= set(m.cohort)
     d = paired_diff(pred, "noise", "good", n_boot=20)
     assert "agent=a" in set(d.cohort)
+
+
+def test_within_fold_auroc_removes_fold_intercept_bias():
+    # each fold: a useless score plus a fold-level offset that is ANTI-correlated with the
+    # fold's fail rate (what CV refitting produces). Pooled AUROC < 0.5; within-fold = 0.5ish.
+    n = 4000
+    fold = np.repeat(np.arange(5), n // 5)
+    rate = np.array([0.93, 0.95, 0.95, 0.96, 0.98])[fold]
+    y = (rng.random(n) < rate).astype(float)
+    s = 0.01 * rng.random(n) - 0.1 * rate  # offset drowns the noise
+    W = np.ones((1, n))
+    assert weighted_auroc(s, y, W)[0] < 0.45
+    assert abs(weighted_auroc(s, y, W, fold)[0] - 0.5) < 0.05
+    # strata with one stratum == unstratified
+    assert weighted_auroc(s, y, W, np.zeros(n))[0] == pytest.approx(weighted_auroc(s, y, W)[0])
+
+
+def test_tradeoff_within_fold():
+    pred = pd.DataFrame({"method": "m", "instance_id": list("abcd"), "run_id": range(4), "t": 1,
+                         "p_fail": [0.9, 0.8, 0.2, 0.1], "fail": [True, False, True, False],
+                         "n_steps": [5, 5, 5, 5], "fold": [0, 0, 1, 1]})
+    r = tradeoff(pred, stop_fracs=(0.5,)).iloc[0]
+    assert r.n_stopped == 2 and r.precision_fail == 1.0  # top of each fold: runs 0 and 2
