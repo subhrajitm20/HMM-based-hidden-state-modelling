@@ -4,7 +4,11 @@ For each prefix length t: forward-filtered HMM state probabilities + behavior
 features -> logistic regression (trained on clf_train), evaluated on val/test.
 Several feature sets are compared so we can tell whether the HMM adds anything.
 
-Outputs: results/early_prediction_<split>.csv, results/figures/auroc_vs_t_<split>.png
+Every feature set is written to one predictions table and scored by the shared
+evaluation harness (src/hmm_agents/evaluate.py).
+
+Outputs: results/<exp>/<split>/{config.yaml, predictions.parquet, metrics.csv,
+         tradeoff.csv, paired.csv, auroc_vs_t.png}
 """
 import argparse
 import datetime
@@ -12,10 +16,12 @@ import getpass
 import subprocess
 
 import pandas as pd
+import yaml
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import average_precision_score, roc_auc_score
 
 from hmm_agents.config import ROOT, load_config
+from hmm_agents.evaluate import (evaluate_experiment, paired_diff, print_report,
+                                 training_repos)
 from hmm_agents.features import (BEHAVIOR_FEATURES, CONTEXT_FEATURES, build_prefix_table,
                                  hmm_feature_names, normalize_within_model)
 from hmm_agents.hmm import CategoricalHMM
@@ -25,6 +31,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--config", default=None)
 ap.add_argument("--eval-split", default="val", choices=["val", "test"],
                 help="use 'test' only once, for the final report (needs --final)")
+ap.add_argument("--exp", default="baseline",
+                help="experiment name; outputs go to results/<exp>/<eval-split>/")
 ap.add_argument("--final", action="store_true",
                 help="required with --eval-split test; every use is logged")
 args = ap.parse_args()
@@ -56,7 +64,14 @@ FEATURE_SETS = {
 }
 ALL_COLS = sorted(set(sum(FEATURE_SETS.values(), [])))
 
-rows = []
+exp_dir = cfg["paths"]["results"] / args.exp / args.eval_split
+exp_dir.mkdir(parents=True, exist_ok=True)
+with open(exp_dir / "config.yaml", "w", encoding="utf-8") as f:
+    yaml.safe_dump({**{k: v for k, v in cfg.items() if k != "paths"},
+                    "hmm_K": hmm.n_states, "eval_split": args.eval_split,
+                    "feature_sets": FEATURE_SETS}, f, sort_keys=False)
+
+preds = []
 for t in ec["prefixes"]:
     tab = build_prefix_table(df, hmm, t)
     tr, ev = tab[tab.split == "clf_train"], tab[tab.split == args.eval_split]
@@ -65,17 +80,33 @@ for t in ec["prefixes"]:
         continue
     if ec["normalize_within_model"]:
         tr, ev = normalize_within_model(tr, [ev], ALL_COLS)
-    y_tr, y_ev = ~tr.target.to_numpy(), ~ev.target.to_numpy()  # positive class = FAILURE
+    y_tr = ~tr.target.to_numpy()  # positive class = FAILURE
     for name, cols in FEATURE_SETS.items():
-        clf = LogisticRegression(C=ec["C"], max_iter=2000, class_weight="balanced")
+        clf = LogisticRegression(C=ec["C"], max_iter=2000, class_weight=ec["class_weight"])
         clf.fit(tr[cols].to_numpy(), y_tr)
-        p = clf.predict_proba(ev[cols].to_numpy())[:, 1]
-        rows.append({"t": t, "features": name, "n_train": len(tr), "n_eval": len(ev),
-                     "fail_rate_eval": y_ev.mean(), "auroc": roc_auc_score(y_ev, p),
-                     "auprc": average_precision_score(y_ev, p)})
-        print(f"t={t:3d}  {name:<14} AUROC={rows[-1]['auroc']:.3f}  "
-              f"AUPRC={rows[-1]['auprc']:.3f}  (n_eval={len(ev)}, fail rate={y_ev.mean():.2f})")
+        preds.append(pd.DataFrame({
+            "method": name, "run_id": ev.run_id.to_numpy(),
+            "instance_id": ev.instance_id.to_numpy(), "t": t,
+            "p_fail": clf.predict_proba(ev[cols].to_numpy())[:, 1],
+            "fail": ~ev.target.to_numpy(), "n_steps": ev.n_steps.to_numpy()}))
+    print(f"t={t:3d}  scored {len(ev):,} runs x {len(FEATURE_SETS)} feature sets")
 
-out = pd.DataFrame(rows)
-out.to_csv(cfg["paths"]["results"] / f"early_prediction_{args.eval_split}.csv", index=False)
-plot_auroc(out, cfg["paths"]["results"] / "figures", args.eval_split)
+pred = pd.concat(preds, ignore_index=True)
+pred.to_parquet(exp_dir / "predictions.parquet", index=False)
+
+# ---- identical evaluation for every method (src/hmm_agents/evaluate.py) ----
+ev_cfg = cfg["eval"]
+split_file = ROOT / cfg["split"]["file"]
+print(f"\nBootstrapping {ev_cfg['n_boot']} issue resamples ...")
+metrics, trade = evaluate_experiment(exp_dir, split_file, ev_cfg["n_boot"], cfg["seed"],
+                                     ev_cfg["fixed_min_steps"], ev_cfg["stop_fracs"])
+seen = training_repos(split_file)
+paired = pd.concat([paired_diff(pred, a, b, ev_cfg["n_boot"], cfg["seed"],
+                                ev_cfg["fixed_min_steps"], seen)
+                    for a, b in ev_cfg["paired"]], ignore_index=True)
+paired.to_csv(exp_dir / "paired.csv", index=False)
+
+print_report(metrics, trade, paired)
+plot_auroc(metrics, exp_dir, args.eval_split)
+print(f"\nWrote {exp_dir}/{{config.yaml, predictions.parquet, metrics.csv, tradeoff.csv, "
+      "paired.csv, auroc_vs_t.png}")

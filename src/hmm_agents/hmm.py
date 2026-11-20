@@ -58,6 +58,10 @@ class CategoricalHMM:
     transmat_: np.ndarray | None = field(default=None, init=False)
     emissionprob_: np.ndarray | None = field(default=None, init=False)
     history_: list[float] = field(default_factory=list, init=False)
+    # final train log-lik per step and EM iterations of EVERY restart (to see how
+    # reliably EM finds the best optimum; dev_docs/07)
+    restart_ll_: list[float] = field(default_factory=list, init=False)
+    restart_iters_: list[int] = field(default_factory=list, init=False)
 
     # ------------------------------------------------------------------ init
     def _random_params(self, rng: np.random.Generator):
@@ -126,6 +130,7 @@ class CategoricalHMM:
         n_obs = mask_all.sum()
         rng = np.random.default_rng(self.random_state)
         best = (-np.inf, None, None)
+        self.restart_ll_, self.restart_iters_ = [], []
         for restart in range(self.n_init):
             self.set_params(*self._random_params(rng))
             history: list[float] = []
@@ -145,6 +150,8 @@ class CategoricalHMM:
                 if it > 0 and abs(history[-1] - history[-2]) < self.tol * abs(history[-2]):
                     break
             final = self.score(sequences) / n_obs
+            self.restart_ll_.append(float(final))
+            self.restart_iters_.append(len(history))
             if final > best[0]:
                 best = (final, (self.startprob_, self.transmat_, self.emissionprob_), history)
         self.set_params(*best[1])
@@ -230,7 +237,8 @@ class CategoricalHMM:
     def save(self, path: str | Path) -> None:
         self._check()
         np.savez(path, startprob=self.startprob_, transmat=self.transmat_,
-                 emissionprob=self.emissionprob_, history=np.array(self.history_))
+                 emissionprob=self.emissionprob_, history=np.array(self.history_),
+                 restart_ll=np.array(self.restart_ll_), restart_iters=np.array(self.restart_iters_))
 
     @classmethod
     def load(cls, path: str | Path) -> "CategoricalHMM":
@@ -239,4 +247,7 @@ class CategoricalHMM:
         m = cls(n_states=K, n_symbols=M)
         m.set_params(d["startprob"], d["transmat"], d["emissionprob"])
         m.history_ = d["history"].tolist()
+        if "restart_ll" in d:  # absent in models saved before 2026-11-19
+            m.restart_ll_ = d["restart_ll"].tolist()
+            m.restart_iters_ = d["restart_iters"].tolist()
         return m

@@ -67,7 +67,7 @@ def build_prefix_table(df: pd.DataFrame, hmm: CategoricalHMM, t: int) -> pd.Data
     beh = pd.DataFrame([behavior_features(r, t) for _, r in alive.iterrows()])
     hm = pd.DataFrame(hmm_features(hmm, list(alive["symbols"]), t),
                       columns=hmm_feature_names(hmm.n_states))
-    meta = alive[["run_id", "instance_id", "model_name", "target", "split"]]
+    meta = alive[["run_id", "instance_id", "model_name", "target", "n_steps", "split"]]
     return pd.concat([meta, beh, hm], axis=1)
 
 

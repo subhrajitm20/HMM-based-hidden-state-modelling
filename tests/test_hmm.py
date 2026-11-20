@@ -104,3 +104,14 @@ def test_save_load_roundtrip(tmp_path):
     m2 = CategoricalHMM.load(tmp_path / "m.npz")
     seqs = sample(m, 5)
     assert np.isclose(m.score(seqs), m2.score(seqs))
+
+
+def test_restart_lls_recorded_and_saved(tmp_path):
+    rng = np.random.default_rng(1)
+    seqs = [rng.integers(0, 4, rng.integers(5, 20)) for _ in range(40)]
+    m = CategoricalHMM(n_states=3, n_symbols=4, n_iter=20, n_init=4, random_state=0).fit(seqs)
+    assert len(m.restart_ll_) == len(m.restart_iters_) == 4
+    total = sum(map(len, seqs))
+    assert max(m.restart_ll_) == pytest.approx(m.score(seqs) / total)  # best restart kept
+    m.save(tmp_path / "m.npz")
+    assert CategoricalHMM.load(tmp_path / "m.npz").restart_ll_ == pytest.approx(m.restart_ll_)

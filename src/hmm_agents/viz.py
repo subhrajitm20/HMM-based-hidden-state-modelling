@@ -43,12 +43,16 @@ def plot_occupancy(summary: pd.DataFrame, out_dir: Path) -> None:
     fig.tight_layout(); fig.savefig(out_dir / "state_occupancy.png", dpi=150); plt.close(fig)
 
 
-def plot_auroc(results: pd.DataFrame, out_dir: Path, split: str) -> None:
+def plot_auroc(metrics: pd.DataFrame, out_dir: Path, split: str,
+               cohort: str = "alive") -> None:
+    """AUROC vs t per method with the 95% issue-bootstrap CI as a band."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    m = metrics[metrics.cohort == cohort]
     fig, ax = plt.subplots(figsize=(7, 4))
-    for name, g in results.groupby("features"):
-        ax.plot(g.t, g.auroc, marker="o", label=name)
+    for name, g in m.groupby("method"):
+        line, = ax.plot(g.t, g.auroc, marker="o", label=name)
+        ax.fill_between(g.t, g.auroc_lo, g.auroc_hi, color=line.get_color(), alpha=0.15)
     ax.axhline(0.5, color="grey", ls="--", lw=1)
     ax.set_xlabel("prefix length t (steps observed)"); ax.set_ylabel(f"AUROC ({split})")
-    ax.set_title("Early failure prediction"); ax.legend()
-    fig.tight_layout(); fig.savefig(out_dir / f"auroc_vs_t_{split}.png", dpi=150); plt.close(fig)
+    ax.set_title(f"Early failure prediction (cohort: {cohort}, 95% CI)"); ax.legend()
+    fig.tight_layout(); fig.savefig(out_dir / "auroc_vs_t.png", dpi=150); plt.close(fig)

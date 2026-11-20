@@ -53,20 +53,23 @@ src/hmm_agents/
   splits.py                 frozen split table: build (00), lookup + hash fallback (02)
   hmm.py                    CategoricalHMM from scratch (Baum-Welch, filter, smooth, viterbi, BIC)
   features.py               prefix behaviour features, HMM features, z-scoring within model
+  evaluate.py               model-agnostic harness: predictions table -> metrics with
+                            issue-bootstrap CIs, cohorts, paired diffs, stopping trade-off
   viz.py                    figures
 scripts/00_make_splits.py   run ONCE: writes configs/splits.csv (refuses to overwrite)
 scripts/01..05_*.py         download -> preprocess -> train HMM -> interpret -> early prediction
 configs/splits.csv          committed frozen issue -> split table
 logs/test_access.log        committed record of every test-split evaluation
+scripts/compare.py          paired comparison of any two <exp_dir>:<method>
 scripts/validate_parser.py  writes docs/parser_validation.md (20-run sheet to check by hand)
 scripts/experiments/        one-off experiments (expNN_*.py), output to results/experiments/
 tests/                      pytest; HMM checked against brute force and hmmlearn; parser cases
-dev_docs/                   numbered design log (00 intro, 01 setup, 02 parser, 03 first run, 04 frozen splits, 05 baseline, …)
-data/ models/ results/      generated, git-ignored
+dev_docs/                   numbered design log (00 intro, 01 setup, 02 parser, 03 first run, 04 frozen splits, 05 baseline, 06 eval harness, 07 calibration + restarts, …)
+data/ models/ results/      generated, git-ignored; experiments in results/<exp>/<split>/
 ```
 
 Run things with `.venv/bin/python` (Python 3.14 venv, package installed with `pip install -e .`).
-`pytest` runs 76 tests in about 4 s. `02_preprocess.py` on all shards takes about 2 min.
+`pytest` runs 85 tests in about 4 s. `02_preprocess.py` on all shards takes about 2 min.
 
 ## Vocabulary
 
@@ -87,6 +90,27 @@ Done:
   `idle` action, `no_match`/`success_msg` flags. (`dev_docs/02_parser_revamp.md`)
 - Splits frozen in `configs/splits.csv`, test locked behind `--final`, stable `run_id`
   (`dev_docs/04_frozen_splits.md`).
+- Evaluation harness (`dev_docs/06_evaluation_harness.md`): issue-bootstrap CIs, paired
+  differences, cohorts (alive / fixed / seen_repo / unseen_repo), success-positive
+  AUPRC, Brier, stopping trade-off. 05 writes `results/<exp>/<split>/`.
+  **First results** (`results/baseline/val/`):
+  - hmm+behaviour − behaviour AUROC = +0.003 [−0.010, +0.018] at t=10, and the CI
+    includes 0 at every t, so **the current HMM features add nothing measurable**;
+  - behaviour beats context by +0.12 to +0.18 from t ≥ 10, but not significantly at
+    t ≤ 5;
+  - no repository leakage (unseen-repo AUROC ≥ seen);
+  - HMM-alone *drops* on the fixed long-run cohort (t 3→15: .66→.59), so it forgets trap
+    history;
+  - Brier is worse than the prior everywhere (balanced class weights → miscalibrated).
+- Fixes (`dev_docs/07_calibration_and_restarts.md`), **new reference =
+  `results/restarts10/val/`**:
+  - calibrated LR (`class_weight: null`): Brier now ≤ prior (skill only 0–4%), AUROC
+    unchanged;
+  - `n_init: 10`: K=8 val LL −1.112 (best so far), but only 1/10 restarts reach the
+    optimum at K=6 and K=8, so EM is fragile;
+  - better LL gave no AUROC gain;
+  - the 3 traps (broken-edit loop, lost searching, can't run) have appeared in all 3
+    fits.
 - Switched to all 12 shards. `data/processed/runs.parquet` was rebuilt with the final parser.
 - exp01 settled two parser decisions (empty search = error; "passed" = suite OR success
   message). Neither affects prediction.
@@ -111,7 +135,7 @@ Not done / caveats:
 ## Next steps (in order)
 
 1. ~~Freeze splits~~ and re-run the baseline (done, `dev_docs/04`, `05`).
-2. **Evaluation harness** (`src/hmm_agents/evaluate.py`). Input: predictions
+2. ~~**Evaluation harness**~~ (done, `dev_docs/06_evaluation_harness.md`). Original spec, for reference. Input: predictions
    `(run_id, t, p_fail)`. Output:
    - AUROC and AUPRC (also with success as the positive class) per t, with **issue-level
      bootstrap CIs**, plus a **paired** bootstrap for differences between two methods;
@@ -130,7 +154,12 @@ Not done / caveats:
    length/"still running" baseline. **The baseline to beat is BehaviorLogReg**, not the HMM.
 4. **Speed.** `features.behavior_features` loops with `iterrows`. Vectorize it, or compute
    every prefix length in one pass, before running on 80k runs × many t.
-5. **Revisit the HMM.** Raise `n_init` (the K=8 fit is unstable, see dev_docs/05) and
+5. **Revisit the HMM** (now the top item: harness done, HMM features add nothing yet).
+   **Trap-history features first** (fixed-cohort evidence, dev_docs/06): entered trap k by
+   t, steps in trap k so far, current dwell, max trap posterior so far, all causal from
+   filtered posteriors; run as `--exp trap_features` and `compare.py` against `restarts10`.
+   (Calibration fixed and `n_init` 10 done, dev_docs/07. EM finds the K≥6 optimum in only
+   1/10 restarts, so improve init (k-means / state splitting) before extending K.) Raise `n_init` (the K=8 fit is unstable, see dev_docs/05) and
    report val-LL spread across restarts; match states across seeds. Extend the K grid (val log-likelihood and BIC still improving at
    K=8); check state stability across seeds. Try **trap-based causal features**: has the
    run entered trap k by step t, steps spent in trap k so far, current dwell time (all
@@ -148,6 +177,15 @@ Not done / caveats:
      predictor with HMM-state explanations / a discrete-bottleneck GRU;
    - GRU (or Mamba) as the black-box accuracy ceiling.
 8. Final: one run on `test` (`05_early_prediction.py --eval-split test --final`).
+
+## Evaluating a model (the contract)
+
+Any model writes a predictions table `method, run_id, instance_id, t, p_fail, fail,
+n_steps` (only runs with n_steps > t) to `results/<exp>/<split>/predictions.parquet`;
+`evaluate.evaluate_experiment` / `print_report` / `paired_diff` do the rest. Claims of
+"A beats B" need the **paired** CI (`scripts/compare.py` or `paired.csv`) to exclude 0.
+LRs used `class_weight="balanced"` up to dev_docs/06 (Brier worse than prior); now
+`early.class_weight: null` (calibrated), dev_docs/07.
 
 ## Gotchas
 

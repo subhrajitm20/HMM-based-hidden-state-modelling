@@ -38,9 +38,14 @@ for K in hc["n_states_grid"]:
     m.fit(seqs_tr)
     rows.append({"K": K, "train_ll_per_step": m.score(seqs_tr) / n_tr,
                  "val_ll_per_step": m.score(seqs_va) / n_va, "bic": float(m.bic(seqs_tr)),
-                 "n_params": m.n_free_params(), "em_iters": len(m.history_)})
+                 "n_params": m.n_free_params(), "em_iters": len(m.history_),
+                 # restart spread: how reliably EM finds the best optimum
+                 "restart_ll_best": max(m.restart_ll_), "restart_ll_worst": min(m.restart_ll_),
+                 "restarts_near_best": sum(x > max(m.restart_ll_) - 0.005 for x in m.restart_ll_),
+                 "n_restarts": len(m.restart_ll_)})
     m.save(cfg["paths"]["models"] / f"hmm_K{K}.npz")
     print({k: round(v, 4) if isinstance(v, float) else v for k, v in rows[-1].items()})
+    print(f"   restarts (train LL/step): {sorted(round(x, 4) for x in m.restart_ll_)[::-1]}")
 
 sel = pd.DataFrame(rows)
 sel.to_csv(cfg["paths"]["results"] / "hmm_selection.csv", index=False)

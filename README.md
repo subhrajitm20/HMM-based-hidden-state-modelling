@@ -18,7 +18,7 @@ python -m venv .venv
 # macOS/Linux:           source .venv/bin/activate
 pip install -r requirements.txt
 pip install -e .          # makes `import hmm_agents` work everywhere
-pytest                    # 76 tests, a few seconds
+pytest                    # 84 tests, a few seconds
 ```
 
 ## Run the pipeline
@@ -30,7 +30,8 @@ python scripts/01_download.py              # shards listed in config (default: a
 python scripts/02_preprocess.py            # parse -> data/processed/runs.parquet (+ frozen splits)
 python scripts/03_train_hmm.py             # Baum-Welch for each K, pick K on validation
 python scripts/04_interpret.py             # Viterbi, state occupancy, transition diffs
-python scripts/05_early_prediction.py      # prefix features -> logistic regression (val)
+python scripts/05_early_prediction.py --exp baseline     # val -> results/baseline/val/ (metrics + CIs)
+python scripts/compare.py results/baseline/val:behavior results/baseline/val:hmm+behavior
 python scripts/05_early_prediction.py --eval-split test --final   # ONLY for the final report (logged)
 python scripts/validate_parser.py --n 20   # sheet for the manual parser check
 ```

@@ -26,7 +26,7 @@ hmm:
   n_states_grid: [3, 4, 5, 6, 8]
   n_iter: 100
   tol: 1.0e-4
-  n_init: 3
+  n_init: 10               # random restarts; 3 was not enough at K=8 (dev_docs/07)
   pseudocount: 0.01
   max_train_runs: 8000     # cap for speed; null = use all hmm_train runs
   max_len: 150             # truncate very long runs for HMM training only
@@ -35,4 +35,14 @@ hmm:
 early:
   prefixes: [3, 5, 10, 15, 20, 30]
   C: 1.0
+  class_weight: null       # null = calibrated probabilities. "balanced" (used up to
+                           # dev_docs/06) pushes p_fail toward 0.5 -> Brier worse than prior
   normalize_within_model: true
+
+eval:                      # shared evaluation harness (src/hmm_agents/evaluate.py)
+  n_boot: 1000             # issue-level bootstrap resamples for 95% CIs
+  fixed_min_steps: 31      # "fixed" cohort: runs with n_steps >= this (alive at every t <= 30)
+  stop_fracs: [0.05, 0.1, 0.2, 0.3, 0.5]
+  paired:                  # [a, b] -> CI on metric(b) - metric(a), same resamples
+    - [behavior, hmm+behavior]
+    - [context_only, behavior]
