@@ -1,0 +1,59 @@
+"""The contract every early-failure model implements (docs/PROTOCOL.md).
+
+    model.fit(train_runs, y_fail, prefixes)   # full train runs (no labels inside) + labels
+    model.predict_proba(prefix_runs, t)       # prefix_runs = prefix_view(runs, t)
+    model.explain(prefix_runs, t)             # optional (checklist item 11)
+
+Causality is enforced structurally: at prediction time a model only ever receives
+`prefix_view(runs, t)`, in which every per-step column is cut to the first t steps and
+only whitelisted per-run columns are kept (no outcome, length, or split). It cannot see the future even by accident.
+"""
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+# per-step list columns in runs.parquet
+STEP_COLUMNS = ["symbols", "actions", "errors", "commands", "viewed_files", "edited_files",
+                "test_passed", "no_match", "success_msg"]
+# per-run columns a model may see at prediction time (a WHITELIST: anything else, e.g.
+# target, exit_status, n_steps, split, or any column added later, is hidden)
+VISIBLE_RUN_COLUMNS = ["run_id", "instance_id", "model_name", "issue_len"]
+
+
+def prefix_view(runs: pd.DataFrame, t: int) -> pd.DataFrame:
+    """What a model may see about each run after t steps. model_name is visible only
+    for within-model z-scoring (hard rule 4: never as a feature)."""
+    keep = [c for c in VISIBLE_RUN_COLUMNS + STEP_COLUMNS if c in runs.columns]
+    out = runs[keep].reset_index(drop=True).copy()
+    for c in STEP_COLUMNS:
+        if c in out.columns:
+            out[c] = [v[:t] for v in out[c]]
+    out["t"] = t
+    return out
+
+
+class FailurePredictor(ABC):
+    """Base class. Subclasses set `name` and implement fit / predict_proba."""
+
+    name: str = "unnamed"
+
+    @abstractmethod
+    def fit(self, runs: pd.DataFrame, y_fail: np.ndarray,
+            prefixes: list[int]) -> "FailurePredictor":
+        """runs: full TRAIN runs (all columns except `target`, incl. n_steps and split,
+        which a model may use to organise its own training). y_fail: bool per run.
+        prefixes: the t values predict_proba will be called with."""
+
+    @abstractmethod
+    def predict_proba(self, prefix_runs: pd.DataFrame, t: int) -> np.ndarray:
+        """P(fail | first t steps) for each row of prefix_view(runs, t)."""
+
+    def explain(self, prefix_runs: pd.DataFrame, t: int) -> list[dict] | None:
+        return None
+
+    def get_config(self) -> dict[str, Any]:
+        return {"name": self.name}

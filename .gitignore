@@ -8,11 +8,11 @@ venv/
 .ipynb_checkpoints/
 
 # Data and generated artifacts (reproducible from scripts)
-data/raw/
-data/processed/
-models/
-results/
-!results/.gitkeep
+/data/raw/
+/data/processed/
+/models/
+/results/
+!/results/.gitkeep
 
 # OS / editor
 .DS_Store

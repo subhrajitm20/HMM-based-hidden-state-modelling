@@ -48,6 +48,48 @@ def behavior_features(row: pd.Series, t: int) -> dict[str, float]:
     }
 
 
+# Behaviour features depend only on a run's first t steps, so they can be cached by
+# (run_id, t) (run_id is stable across rebuilds). Call clear_feature_cache() if
+# runs with reused run_ids but different content are loaded in one process (tests).
+_BEH_CACHE: dict[tuple[int, int], dict[str, float]] = {}
+
+
+def clear_feature_cache() -> None:
+    _BEH_CACHE.clear()
+
+
+def behavior_table(runs: pd.DataFrame, t: int) -> pd.DataFrame:
+    """behavior_features (+ log_issue_len) for every row, cached by (run_id, t)."""
+    out = []
+    for r in runs.itertuples(index=False):
+        key = (int(r.run_id), t)
+        if key not in _BEH_CACHE:
+            _BEH_CACHE[key] = behavior_features(r._asdict(), t)
+        out.append(_BEH_CACHE[key])
+    return pd.DataFrame(out, columns=BEHAVIOR_FEATURES + CONTEXT_FEATURES)
+
+
+def ngram_names() -> list[str]:
+    from .parsing import SYMBOLS
+    S = len(SYMBOLS)
+    return ([f"uni_{SYMBOLS[i]}" for i in range(S)]
+            + [f"bi_{SYMBOLS[i]}>{SYMBOLS[j]}" for i in range(S) for j in range(S)])
+
+
+def ngram_features(symbol_prefixes: list, t: int) -> np.ndarray:
+    """Plain sequence summary (the baseline the HMM must beat, checklist item 5):
+    unigram frequencies (12) and bigram frequencies (144) of the first t symbols."""
+    from .parsing import SYMBOLS
+    S = len(SYMBOLS)
+    out = np.zeros((len(symbol_prefixes), S + S * S))
+    for r, s in enumerate(symbol_prefixes):
+        s = np.asarray(s[:t], int)
+        out[r, :S] = np.bincount(s, minlength=S) / len(s)
+        if len(s) > 1:
+            out[r, S:] = np.bincount(s[:-1] * S + s[1:], minlength=S * S) / (len(s) - 1)
+    return out
+
+
 def hmm_features(hmm: CategoricalHMM, sequences: list[np.ndarray], t: int) -> np.ndarray:
     """[P(z_t = k | x_1..t) for k] + [mean log-lik per step of the prefix]."""
     prefixes = [np.asarray(s[:t]) for s in sequences]

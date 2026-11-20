@@ -102,3 +102,33 @@ def assign_splits(instance_ids: pd.Series, frozen: pd.Series,
     if len(missing):
         split = split.fillna(instance_ids.map({i: hash_split(i, fractions) for i in missing}))
     return split.rename("split"), len(missing)
+
+
+# ---------------------------------------------------------------------------
+# Frozen cross-validation folds over the TRAIN issues (docs/PROTOCOL.md §3)
+# ---------------------------------------------------------------------------
+
+TRAIN_SPLITS = ["hmm_train", "clf_train"]
+
+
+def build_folds(split_table: pd.DataFrame, n_folds: int, seed: int) -> pd.DataFrame:
+    """Assign every train issue to one of n_folds, stratified by solve rate (shuffle
+    within strata, deal round-robin). Returns instance_id, fold."""
+    tr = split_table[split_table["split"].isin(TRAIN_SPLITS)].sort_values("instance_id")
+    rng = np.random.default_rng(seed)
+    strata = pd.cut(tr["solve_rate"], bins=SOLVE_RATE_BINS, labels=False)
+    rows = []
+    offset = 0
+    for _, ids in tr.groupby(strata)["instance_id"]:
+        ids = ids.to_numpy().copy()
+        rng.shuffle(ids)
+        rows += [(i, (offset + k) % n_folds) for k, i in enumerate(ids)]
+        offset += len(ids)  # continue dealing where the last stratum stopped
+    return pd.DataFrame(rows, columns=["instance_id", "fold"]).sort_values("instance_id")
+
+
+def load_folds(path: Path) -> pd.Series:
+    f = pd.read_csv(path)
+    if f["instance_id"].duplicated().any():
+        raise ValueError(f"{path}: duplicate instance_id")
+    return f.set_index("instance_id")["fold"]

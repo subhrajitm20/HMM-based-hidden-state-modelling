@@ -1,0 +1,18 @@
+# Checklist item 4: the ported models must reproduce results/trap_features/val/ exactly.
+# Uses the pre-protocol settings: LRs fit on clf_train only, the existing HMM
+# (models/hmm_best.npz, fitted on hmm_train by 03_train_hmm.py). Not a protocol
+# experiment; its only claim is the reproduction.
+name: reproduce_05
+claim: "ported FeatureLR models reproduce results/trap_features/val predictions"
+models:
+  - {name: context_only, type: feature_lr, groups: [context], fit_on: clf_train}
+  - {name: behavior, type: feature_lr, groups: [behavior, context], fit_on: clf_train}
+  - {name: hmm, type: feature_lr, groups: [hmm, context], hmm: {path: models/hmm_best.npz}}
+  - {name: hmm+behavior, type: feature_lr, groups: [hmm, behavior, context],
+     hmm: {path: models/hmm_best.npz}}
+  - {name: hmm_hist, type: feature_lr, groups: [hmm, hmm_hist, context],
+     hmm: {path: models/hmm_best.npz}}
+  - {name: hmm_hist+behavior, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
+     hmm: {path: models/hmm_best.npz}}
+paired:
+  - [behavior, hmm_hist+behavior]

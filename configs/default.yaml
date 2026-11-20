@@ -16,6 +16,7 @@ data:
 
 split:
   file: configs/splits.csv   # FROZEN issue -> split table (scripts/00_make_splits.py, committed)
+  folds_file: configs/folds.csv   # FROZEN CV folds of train issues (scripts/00b_make_folds.py)
   # The fractions below are used only to build that table and for the hash fallback
   # of issues missing from it. Changing them does NOT reshuffle existing issues.
   test: 0.15
@@ -48,3 +49,6 @@ eval:                      # shared evaluation harness (src/hmm_agents/evaluate.
     - [context_only, behavior]
     - [hmm+behavior, hmm_hist+behavior]   # do trap-history features add over the old HMM features?
     - [behavior, hmm_hist+behavior]       # ... and over behaviour alone?
+
+cv:                        # development by cross-validation inside train (docs/PROTOCOL.md §3)
+  n_folds: 5

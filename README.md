@@ -18,7 +18,7 @@ python -m venv .venv
 # macOS/Linux:           source .venv/bin/activate
 pip install -r requirements.txt
 pip install -e .          # makes `import hmm_agents` work everywhere
-pytest                    # 84 tests, a few seconds
+pytest                    # 93 tests, a few seconds
 ```
 
 ## Run the pipeline
@@ -30,7 +30,9 @@ python scripts/01_download.py              # shards listed in config (default: a
 python scripts/02_preprocess.py            # parse -> data/processed/runs.parquet (+ frozen splits)
 python scripts/03_train_hmm.py             # Baum-Welch for each K, pick K on validation
 python scripts/04_interpret.py             # Viterbi, state occupancy, transition diffs
-python scripts/05_early_prediction.py --exp baseline     # val -> results/baseline/val/ (metrics + CIs)
+python scripts/run_experiment.py configs/experiments/confirm_trap_features.yaml --mode cv   # development (docs/PROTOCOL.md)
+python scripts/run_experiment.py configs/experiments/confirm_trap_features.yaml --mode val  # pre-declared confirmation, logged
+python scripts/05_early_prediction.py --exp baseline     # legacy (pre-protocol) script
 python scripts/compare.py results/baseline/val:behavior results/baseline/val:hmm+behavior
 python scripts/05_early_prediction.py --eval-split test --final   # ONLY for the final report (logged)
 python scripts/validate_parser.py --n 20   # sheet for the manual parser check
@@ -38,7 +40,7 @@ python scripts/validate_parser.py --n 20   # sheet for the manual parser check
 
 Preprocessing all 12 shards takes about 2 minutes.
 
-Design log and current status: `dev_docs/` (start at `00_intro.md`) and `CLAUDE.md`.
+Plain-language overview of progress: `docs/PROGRESS.md`; to-do list: `docs/CHECKLIST.md`. Design log and current status: `dev_docs/` (start at `00_intro.md`) and `CLAUDE.md`.
 
 ## Layout
 

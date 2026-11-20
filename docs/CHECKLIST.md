@@ -1,0 +1,71 @@
+# Checklist
+
+This is the single to-do list for the project. Work top to bottom, one item at a time.
+Tick an item only when the code is done, the tests pass, and the result is documented
+(`dev_docs/NN_*.md`, plus `docs/PROGRESS.md` if results changed).
+
+The ordering principle: **make the approach correct before making the models better.** The
+HMM is the main baseline that every later model will be compared against, so the
+comparison itself has to be sound first. Items marked *(audit A1…E12)* come from the
+limitations audit of 2026-11-19.
+
+## Done
+
+- [x] Parser revamp: 12 symbols, 145/150 steps correct by hand (`dev_docs/02`)
+- [x] All 12 shards (`dev_docs/02`)
+- [x] Frozen, issue-grouped splits; test locked behind `--final` (`dev_docs/04`)
+- [x] Evaluation harness: issue-bootstrap CIs, paired differences, cohorts, trade-off (`dev_docs/06`)
+- [x] Calibrated classifier; 10 HMM restarts (`dev_docs/07`)
+- [x] Trap-history HMM features: first HMM gain over behaviour, found on val, to be re-confirmed (`dev_docs/08`)
+- [x] Plain-language overview (`docs/PROGRESS.md`)
+- [x] Items 2–6: interface, runner, leakage check, port, n-gram baseline, provenance (`dev_docs/09`)
+
+## Phase 1: make the comparison correct
+
+- [x] **1. Evaluation protocol** (`docs/PROTOCOL.md`, signed off 2026-11-19): primary endpoint, training-data
+      budget, tuning rules, how val and test are used, multiple comparisons *(A1–A4)*
+- [x] **2. `FailurePredictor` interface plus a runner** that enforces the protocol: same
+      training data for every model, cross-validation mode, writes the predictions
+      table *(B5)*
+- [x] **3. Model-agnostic leakage check** in the runner: perturbing steps > t must not
+      change the prediction at t *(B6)*
+- [x] **4. Port existing methods** into the interface (context, behaviour, hmm, hmm_hist,
+      and the +behaviour variants). They must reproduce `results/trap_features/val/`.
+- [x] **5. Sequence baselines**: symbol counts and bigrams + LR (feature group `ngram`).
+      Whether the HMM beats it is tested in item 7 *(C7)*
+- [x] **6. Provenance and scope**: git commit and data hash in every experiment config;
+      per-acting-model cohort in the harness *(E10, E11)*
+- [ ] **7. Re-confirm the trap-history result under the protocol** (CV on train, then
+      one val comparison): `configs/experiments/confirm_trap_features.yaml`, **ready to run**
+
+## Phase 2: make the HMM baseline sound
+
+- [ ] **8. Choose K properly**: better initialisation (k-means on symbol windows or state
+      splitting); grid 8–20; pick by CV AUROC on train plus state stability across seeds,
+      not val likelihood *(C8; `docs/PROGRESS.md` Q2)*
+- [ ] **9. Imbalance check for the HMM**: does a success-balanced `hmm_train` sample give
+      more or different success-side states? (`docs/PROGRESS.md` Q1)
+- [ ] **10. Speed**: vectorise `behavior_features` (currently `iterrows`) *(E12)*
+
+## Phase 3: make explanations measurable
+
+- [ ] **11. Explanation contract**: `explain(run, t)` output format, shared by all models *(D9)*
+- [ ] **12. Explanation metrics without labels**: stability across seeds and refits;
+      faithfulness (removing the named factors changes the prediction) *(D9)*
+- [ ] **13. Cleaner HMM explanations**: one feature per state (e.g. occupancy only) or
+      L1, so coefficients are readable; ablation of history groups
+- [ ] **14. Human labels**: hand-label failure reasons for about 50 failed val runs;
+      measure agreement with the traps *(D9)*
+
+## Phase 4: other models (each one is a `FailurePredictor`)
+
+- [ ] **15.** LightGBM on the same features, plus SHAP
+- [ ] **16.** HMM with shared emissions and class-specific transitions (interpretable
+      success-vs-failure contrast; *not* two separate HMMs, see `docs/PROGRESS.md`)
+- [ ] **17.** Discrete-time hazard model
+- [ ] **18.** HSMM / sticky HDP-HMM (explicit dwell times, K learned from the data)
+- [ ] **19.** GRU (black-box accuracy ceiling); neural HMM (hybrid)
+
+## Final
+
+- [ ] **20.** One run on `test` with the protocol's pre-declared comparisons; write the report

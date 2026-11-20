@@ -88,3 +88,12 @@ def test_rejects_leaky_predictions():
     pred.loc[0, "n_steps"] = pred.loc[0, "t"]
     with pytest.raises(ValueError, match="hard rule 3"):
         compute_metrics(pred, n_boot=10)
+
+
+def test_agent_cohorts_when_model_name_present():
+    pred = _pred()
+    pred["model_name"] = np.where(pred.run_id % 2, "a", "b")
+    m = compute_metrics(pred, n_boot=20)
+    assert {"agent=a", "agent=b"} <= set(m.cohort)
+    d = paired_diff(pred, "noise", "good", n_boot=20)
+    assert "agent=a" in set(d.cohort)

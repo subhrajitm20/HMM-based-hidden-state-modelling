@@ -12,6 +12,7 @@ models be swapped while evaluation stays identical.
 
 - Proposal: `CSE250A Project Proposal.pdf`
 - Project intro: `dev_docs/00_intro.md`
+- Plain-language progress overview (for newcomers; keep it current): `docs/PROGRESS.md`
 
 ## Data facts (all 12 shards, current parser)
 
@@ -53,6 +54,8 @@ src/hmm_agents/
   splits.py                 frozen split table: build (00), lookup + hash fallback (02)
   hmm.py                    CategoricalHMM from scratch (Baum-Welch, filter, smooth, viterbi, BIC)
   features.py               prefix behaviour features, HMM features, z-scoring within model
+  models/                   FailurePredictor contract (base.py), registry, FeatureLR baselines
+  runner.py                 protocol runner: cv / val / test, leakage check, provenance
   evaluate.py               model-agnostic harness: predictions table -> metrics with
                             issue-bootstrap CIs, cohorts, paired diffs, stopping trade-off
   viz.py                    figures
@@ -60,16 +63,19 @@ scripts/00_make_splits.py   run ONCE: writes configs/splits.csv (refuses to over
 scripts/01..05_*.py         download -> preprocess -> train HMM -> interpret -> early prediction
 configs/splits.csv          committed frozen issue -> split table
 logs/test_access.log        committed record of every test-split evaluation
+scripts/run_experiment.py   THE way to produce results: <exp.yaml> --mode cv|val|test
+configs/experiments/        experiment files (models, pre-declared claim, paired comparisons)
+configs/folds.csv           committed frozen 5-fold CV assignment of train issues (00b_make_folds.py)
 scripts/compare.py          paired comparison of any two <exp_dir>:<method>
 scripts/validate_parser.py  writes docs/parser_validation.md (20-run sheet to check by hand)
 scripts/experiments/        one-off experiments (expNN_*.py), output to results/experiments/
 tests/                      pytest; HMM checked against brute force and hmmlearn; parser cases
-dev_docs/                   numbered design log (00 intro, 01 setup, 02 parser, 03 first run, 04 frozen splits, 05 baseline, 06 eval harness, 07 calibration + restarts, 08 trap history, …)
+dev_docs/                   numbered design log (00 intro, 01 setup, 02 parser, 03 first run, 04 frozen splits, 05 baseline, 06 eval harness, 07 calibration + restarts, 08 trap history, 09 model interface + runner, …)
 data/ models/ results/      generated, git-ignored; experiments in results/<exp>/<split>/
 ```
 
 Run things with `.venv/bin/python` (Python 3.14 venv, package installed with `pip install -e .`).
-`pytest` runs 86 tests in about 4 s. `02_preprocess.py` on all shards takes about 2 min.
+`pytest` runs 93 tests in about 4 s. `02_preprocess.py` on all shards takes about 2 min.
 
 ## Vocabulary
 
@@ -140,60 +146,39 @@ Not done / caveats:
 - The 2-shard results in `01_init_setup.md` are historical only.
 - `docs/parser_validation.md` has been regenerated, but teammates haven't marked it yet.
 
-## Next steps (in order)
+## Next steps
 
-1. ~~Freeze splits~~ and re-run the baseline (done, `dev_docs/04`, `05`).
-2. ~~**Evaluation harness**~~ (done, `dev_docs/06_evaluation_harness.md`). Original spec, for reference. Input: predictions
-   `(run_id, t, p_fail)`. Output:
-   - AUROC and AUPRC (also with success as the positive class) per t, with **issue-level
-     bootstrap CIs**, plus a **paired** bootstrap for differences between two methods;
-   - a compute-saved vs. successes-lost curve;
-   - calibration (Brier);
-   - two cohorts: all runs still going at t, and a fixed cohort (n_steps > 30);
-   - a "still running at t" / length baseline;
-   - a **seen-repo vs unseen-repo** breakdown on val (140 of 539 val issues come from
-     repositories absent from training) to measure repository leakage.
-   Join predictions on `run_id`, which is now stable across rebuilds.
-   Each experiment writes `results/<exp>/{config.yaml, predictions.parquet, metrics.csv}`.
-   Add a `compare.py`.
-3. **Model interface + registry.** `FailurePredictor` with `fit(train_runs, y)`,
-   `predict_proba(runs, t)` (causal), and an optional `explain(run, t)`. Port the current
-   code into `HMMLogReg` and `BehaviorLogReg`. Add baselines: symbol n-gram + LR, and a
-   length/"still running" baseline. **The baseline to beat is now `hmm_hist+behavior`** (dev_docs/08).
-4. **Speed.** `features.behavior_features` loops with `iterrows`. Vectorize it, or compute
-   every prefix length in one pass, before running on 80k runs × many t.
-5. **Revisit the HMM** (now the top item: harness done, HMM features add nothing yet).
-   **Trap-history features: done and they work** (`dev_docs/08`). Follow-ups: one
-   feature per state / L1 for clean explanations; ablation of history groups;
-   LightGBM on the same features. Original note: (fixed-cohort evidence, dev_docs/06): entered trap k by
-   t, steps in trap k so far, current dwell, max trap posterior so far, all causal from
-   filtered posteriors; run as `--exp trap_features` and `compare.py` against `restarts10`.
-   (Calibration fixed and `n_init` 10 done, dev_docs/07. EM finds the K≥6 optimum in only
-   1/10 restarts, so improve init (k-means / state splitting) before extending K.) Raise `n_init` (the K=8 fit is unstable, see dev_docs/05) and
-   report val-LL spread across restarts; match states across seeds. Extend the K grid (val log-likelihood and BIC still improving at
-   K=8); check state stability across seeds. Try **trap-based causal features**: has the
-   run entered trap k by step t, steps spent in trap k so far, current dwell time (all
-   from filtered posteriors). Also consider a success-vs-failure HMM contrast.
-6. **Explanation evaluation.** Hand-label failure reasons for about 50 failed runs. Check
-   how states/explanations line up with the labels and with `exit_status`, and use the
-   `no_match` and idle signals.
-7. **Stronger models** (after the harness), each a `FailurePredictor`:
-   - LightGBM on behaviour + HMM features, with SHAP (fastest way to beat BehaviorLogReg);
-   - HMM upgrades: multi-feature emissions, HSMM / sticky HDP-HMM, class-conditional HMMs,
-     SLDS (the interpretable state-space model);
-   - discrete-time hazard model (natural for "fail by step t");
-   - hybrids that keep the HMM's discrete states but learn with a network: a neural
-     HMM (GRU-parameterised transitions/emissions, still K nameable states), or a GRU
-     predictor with HMM-state explanations / a discrete-bottleneck GRU;
-   - GRU (or Mamba) as the black-box accuracy ceiling.
-8. Final: one run on `test` (`05_early_prediction.py --eval-split test --final`).
+**The to-do list is `docs/CHECKLIST.md`.** Work it top to bottom and tick items there; don't
+keep a second list here. Current item: **7. Re-confirm trap-history features under the protocol**
+(`configs/experiments/confirm_trap_features.yaml`: `--mode cv` first, then `--mode val` once).
+**All work follows `docs/PROTOCOL.md`** (signed off): develop by CV inside train, val only
+for pre-declared confirmations (logged), test once.
+Principle: make the comparison correct before making the models better. The HMM is the
+main baseline that later models (LightGBM, hazard, HSMM, GRU, neural HMM) will be compared
+against.
+
+Key context for upcoming items:
+- The baseline to beat is `hmm_hist+behavior` (`dev_docs/08`), but it was found on val and
+  must be re-confirmed under the protocol.
+- K=8 wins only because it is the grid maximum. EM finds the K ≥ 6 optimum in 1/10
+  restarts (`dev_docs/07`, `docs/PROGRESS.md` Q2).
+- Don't fit separate HMMs for successful and failing runs (their states aren't
+  comparable). Use shared emissions with class-specific transitions instead.
 
 ## Evaluating a model (the contract)
+
+New models: subclass `models.base.FailurePredictor` (fit / predict_proba on
+`prefix_view(runs, t)`), register it in `models/__init__.py`, list it in an experiment
+file, and run it with `scripts/run_experiment.py`. The runner enforces the data budget and
+the leakage check (`dev_docs/09`). `05_early_prediction.py` is pre-protocol legacy.
 
 Any model writes a predictions table `method, run_id, instance_id, t, p_fail, fail,
 n_steps` (only runs with n_steps > t) to `results/<exp>/<split>/predictions.parquet`;
 `evaluate.evaluate_experiment` / `print_report` / `paired_diff` do the rest. Claims of
-"A beats B" need the **paired** CI (`scripts/compare.py` or `paired.csv`) to exclude 0.
+"A beats B" need the **paired** CI (`scripts/run_experiment.py   THE way to produce results: <exp.yaml> --mode cv|val|test
+configs/experiments/        experiment files (models, pre-declared claim, paired comparisons)
+configs/folds.csv           committed frozen 5-fold CV assignment of train issues (00b_make_folds.py)
+scripts/compare.py` or `paired.csv`) to exclude 0.
 LRs used `class_weight="balanced"` up to dev_docs/06 (Brier worse than prior); now
 `early.class_weight: null` (calibrated), dev_docs/07.
 

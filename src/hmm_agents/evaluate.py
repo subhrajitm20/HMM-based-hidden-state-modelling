@@ -27,6 +27,7 @@ Cohorts:
                  a different population at every t)
     fixed        runs with n_steps >= fixed_min_steps (the same runs at every t, so
                  curves over t are comparable)
+    agent=<name> per acting model, if predictions carry an optional model_name column
     seen_repo / unseen_repo
                  alive runs whose repository does / doesn't appear in the training
                  splits (measures repository leakage, dev_docs/04)
@@ -143,6 +144,8 @@ def add_cohorts(pred: pd.DataFrame, fixed_min_steps: int,
     if seen_repos is not None:
         seen = pred["instance_id"].map(repo_of).isin(seen_repos)
         parts += [pred[seen].assign(cohort="seen_repo"), pred[~seen].assign(cohort="unseen_repo")]
+    if "model_name" in pred.columns:  # optional column: per acting model (scope, §9)
+        parts += [g.assign(cohort=f"agent={m}") for m, g in pred.groupby("model_name")]
     return pd.concat(parts, ignore_index=True)
 
 
@@ -183,8 +186,9 @@ def paired_diff(pred: pd.DataFrame, method_a: str, method_b: str, n_boot: int = 
     wide = sub.pivot_table(index=["run_id", "t"], columns="method", values="p_fail")
     if wide.isna().any().any():
         raise ValueError("methods were scored on different runs; cannot pair them")
-    meta = sub.drop_duplicates(["run_id", "t"]).set_index(["run_id", "t"])[
-        ["instance_id", "fail", "n_steps"]]
+    meta_cols = ["instance_id", "fail", "n_steps"] + \
+        (["model_name"] if "model_name" in sub.columns else [])
+    meta = sub.drop_duplicates(["run_id", "t"]).set_index(["run_id", "t"])[meta_cols]
     both = wide.join(meta).reset_index().assign(method="pair", p_fail=0.0)
     rows = []
     for (cohort, t), g in add_cohorts(both, fixed_min_steps, seen_repos).groupby(
