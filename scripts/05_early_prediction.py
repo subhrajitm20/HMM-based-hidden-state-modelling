@@ -8,7 +8,7 @@ Every feature set is written to one predictions table and scored by the shared
 evaluation harness (src/hmm_agents/evaluate.py).
 
 Outputs: results/<exp>/<split>/{config.yaml, predictions.parquet, metrics.csv,
-         tradeoff.csv, paired.csv, auroc_vs_t.png}
+         tradeoff.csv, paired.csv, coefficients.csv, auroc_vs_t.png}
 """
 import argparse
 import datetime
@@ -23,6 +23,7 @@ from hmm_agents.config import ROOT, load_config
 from hmm_agents.evaluate import (evaluate_experiment, paired_diff, print_report,
                                  training_repos)
 from hmm_agents.features import (BEHAVIOR_FEATURES, CONTEXT_FEATURES, build_prefix_table,
+                                 hmm_history_names,
                                  hmm_feature_names, normalize_within_model)
 from hmm_agents.hmm import CategoricalHMM
 from hmm_agents.viz import plot_auroc
@@ -56,11 +57,14 @@ df = pd.read_parquet(cfg["paths"]["processed"] / "runs.parquet")
 df = df[df.split.isin(["clf_train", args.eval_split])].reset_index(drop=True)
 
 HMM_F = hmm_feature_names(hmm.n_states)
+HIST_F = hmm_history_names(hmm.n_states)  # trap-history features (dev_docs/08)
 FEATURE_SETS = {
     "context_only": CONTEXT_FEATURES,
     "behavior": BEHAVIOR_FEATURES + CONTEXT_FEATURES,
     "hmm": HMM_F + CONTEXT_FEATURES,
     "hmm+behavior": HMM_F + BEHAVIOR_FEATURES + CONTEXT_FEATURES,
+    "hmm_hist": HMM_F + HIST_F + CONTEXT_FEATURES,
+    "hmm_hist+behavior": HMM_F + HIST_F + BEHAVIOR_FEATURES + CONTEXT_FEATURES,
 }
 ALL_COLS = sorted(set(sum(FEATURE_SETS.values(), [])))
 
@@ -71,7 +75,7 @@ with open(exp_dir / "config.yaml", "w", encoding="utf-8") as f:
                     "hmm_K": hmm.n_states, "eval_split": args.eval_split,
                     "feature_sets": FEATURE_SETS}, f, sort_keys=False)
 
-preds = []
+preds, coefs = [], []
 for t in ec["prefixes"]:
     tab = build_prefix_table(df, hmm, t)
     tr, ev = tab[tab.split == "clf_train"], tab[tab.split == args.eval_split]
@@ -84,6 +88,9 @@ for t in ec["prefixes"]:
     for name, cols in FEATURE_SETS.items():
         clf = LogisticRegression(C=ec["C"], max_iter=2000, class_weight=ec["class_weight"])
         clf.fit(tr[cols].to_numpy(), y_tr)
+        # coefficients on z-scored features (per-model z-scores), for interpretation
+        coefs.append(pd.DataFrame({"method": name, "t": t, "feature": cols,
+                                   "coef": clf.coef_[0]}))
         preds.append(pd.DataFrame({
             "method": name, "run_id": ev.run_id.to_numpy(),
             "instance_id": ev.instance_id.to_numpy(), "t": t,
@@ -93,6 +100,7 @@ for t in ec["prefixes"]:
 
 pred = pd.concat(preds, ignore_index=True)
 pred.to_parquet(exp_dir / "predictions.parquet", index=False)
+pd.concat(coefs, ignore_index=True).to_csv(exp_dir / "coefficients.csv", index=False)
 
 # ---- identical evaluation for every method (src/hmm_agents/evaluate.py) ----
 ev_cfg = cfg["eval"]
@@ -109,4 +117,4 @@ paired.to_csv(exp_dir / "paired.csv", index=False)
 print_report(metrics, trade, paired)
 plot_auroc(metrics, exp_dir, args.eval_split)
 print(f"\nWrote {exp_dir}/{{config.yaml, predictions.parquet, metrics.csv, tradeoff.csv, "
-      "paired.csv, auroc_vs_t.png}")
+      "paired.csv, coefficients.csv, auroc_vs_t.png}")

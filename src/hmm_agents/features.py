@@ -60,15 +60,59 @@ def hmm_feature_names(K: int) -> list[str]:
     return [f"p_state_{k}" for k in range(K)] + ["prefix_loglik_per_step"]
 
 
+ENTER_RUN = 3  # "entered state k" = k was the most likely filtered state 3 steps in a row
+               # (same rule as the Viterbi trap analysis in dev_docs/05, but causal)
+
+
+def _longest_run(mask: np.ndarray) -> int:
+    best = cur = 0
+    for m in mask:
+        cur = cur + 1 if m else 0
+        best = max(best, cur)
+    return best
+
+
+def history_from_filtered(filt: np.ndarray) -> np.ndarray:
+    """Trap-history summary of ONE prefix's filtered posteriors (t x K), all causal:
+    occ_k     mean P(z_s = k | x_1..s) over s <= t  (share of time spent in k)
+    max_k     max  P(z_s = k | x_1..s) over s <= t  (was k ever likely?)
+    entered_k 1 if k was the argmax for >= ENTER_RUN consecutive steps
+    cur_dwell consecutive steps (up to t) the current argmax state has held
+    switch_rate number of argmax changes / t
+    """
+    t, K = filt.shape
+    am = filt.argmax(1)
+    dwell = 1
+    while dwell < t and am[t - 1 - dwell] == am[-1]:
+        dwell += 1
+    entered = [float(_longest_run(am == k) >= ENTER_RUN) for k in range(K)]
+    return np.concatenate([filt.mean(0), filt.max(0), entered,
+                           [dwell, (am[1:] != am[:-1]).sum() / t]])
+
+
+def hmm_history_features(filtered: list[np.ndarray], t: int) -> np.ndarray:
+    return np.stack([history_from_filtered(f[:t]) for f in filtered])
+
+
+def hmm_history_names(K: int) -> list[str]:
+    return ([f"occ_state_{k}" for k in range(K)] + [f"max_state_{k}" for k in range(K)]
+            + [f"entered_state_{k}" for k in range(K)] + ["cur_dwell", "switch_rate"])
+
+
 def build_prefix_table(df: pd.DataFrame, hmm: CategoricalHMM, t: int) -> pd.DataFrame:
     """Rows = runs still running after t steps (n_steps > t), so the prefix never
     contains the final step (which would leak e.g. an early submit)."""
     alive = df[df["n_steps"] > t].reset_index(drop=True)
     beh = pd.DataFrame([behavior_features(r, t) for _, r in alive.iterrows()])
-    hm = pd.DataFrame(hmm_features(hmm, list(alive["symbols"]), t),
+    prefixes = [np.asarray(s[:t]) for s in alive["symbols"]]
+    filtered = hmm.filter(prefixes)
+    ll = hmm.score_samples(prefixes) / np.array([len(p) for p in prefixes])
+    hm = pd.DataFrame(np.column_stack([np.stack([f[-1] for f in filtered]), ll]),
                       columns=hmm_feature_names(hmm.n_states))
+    hist = pd.DataFrame(hmm_history_features(filtered, t),
+                        columns=hmm_history_names(hmm.n_states))
     meta = alive[["run_id", "instance_id", "model_name", "target", "n_steps", "split"]]
-    return pd.concat([meta, beh, hm], axis=1)
+    return pd.concat([meta, beh, hm, hist], axis=1)
 
 
 def normalize_within_model(train: pd.DataFrame, others: list[pd.DataFrame],

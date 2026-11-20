@@ -46,3 +46,5 @@ eval:                      # shared evaluation harness (src/hmm_agents/evaluate.
   paired:                  # [a, b] -> CI on metric(b) - metric(a), same resamples
     - [behavior, hmm+behavior]
     - [context_only, behavior]
+    - [hmm+behavior, hmm_hist+behavior]   # do trap-history features add over the old HMM features?
+    - [behavior, hmm_hist+behavior]       # ... and over behaviour alone?

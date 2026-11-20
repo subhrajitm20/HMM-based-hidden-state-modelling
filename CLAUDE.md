@@ -64,12 +64,12 @@ scripts/compare.py          paired comparison of any two <exp_dir>:<method>
 scripts/validate_parser.py  writes docs/parser_validation.md (20-run sheet to check by hand)
 scripts/experiments/        one-off experiments (expNN_*.py), output to results/experiments/
 tests/                      pytest; HMM checked against brute force and hmmlearn; parser cases
-dev_docs/                   numbered design log (00 intro, 01 setup, 02 parser, 03 first run, 04 frozen splits, 05 baseline, 06 eval harness, 07 calibration + restarts, …)
+dev_docs/                   numbered design log (00 intro, 01 setup, 02 parser, 03 first run, 04 frozen splits, 05 baseline, 06 eval harness, 07 calibration + restarts, 08 trap history, …)
 data/ models/ results/      generated, git-ignored; experiments in results/<exp>/<split>/
 ```
 
 Run things with `.venv/bin/python` (Python 3.14 venv, package installed with `pip install -e .`).
-`pytest` runs 85 tests in about 4 s. `02_preprocess.py` on all shards takes about 2 min.
+`pytest` runs 86 tests in about 4 s. `02_preprocess.py` on all shards takes about 2 min.
 
 ## Vocabulary
 
@@ -111,6 +111,14 @@ Done:
   - better LL gave no AUROC gain;
   - the 3 traps (broken-edit loop, lost searching, can't run) have appeared in all 3
     fits.
+- **Trap-history features** (`dev_docs/08`), **new best = `hmm_hist+behavior` in
+  `results/trap_features/val/`**:
+  - +0.018 / +0.023 / +0.022 / +0.043 AUROC over behaviour at t=5/10/15/30, paired CI > 0,
+    so **the HMM now adds predictive value**;
+  - `hmm_hist` alone ≥ behaviour;
+  - the fixed-cohort decline is fixed;
+  - stopping 10% at t=10 loses 2.3% of successes (vs 3.4%) and saves 18% of compute;
+  - caveat: correlated history features make individual coefficients unstable.
 - Switched to all 12 shards. `data/processed/runs.parquet` was rebuilt with the final parser.
 - exp01 settled two parser decisions (empty search = error; "passed" = suite OR success
   message). Neither affects prediction.
@@ -151,11 +159,13 @@ Not done / caveats:
 3. **Model interface + registry.** `FailurePredictor` with `fit(train_runs, y)`,
    `predict_proba(runs, t)` (causal), and an optional `explain(run, t)`. Port the current
    code into `HMMLogReg` and `BehaviorLogReg`. Add baselines: symbol n-gram + LR, and a
-   length/"still running" baseline. **The baseline to beat is BehaviorLogReg**, not the HMM.
+   length/"still running" baseline. **The baseline to beat is now `hmm_hist+behavior`** (dev_docs/08).
 4. **Speed.** `features.behavior_features` loops with `iterrows`. Vectorize it, or compute
    every prefix length in one pass, before running on 80k runs × many t.
 5. **Revisit the HMM** (now the top item: harness done, HMM features add nothing yet).
-   **Trap-history features first** (fixed-cohort evidence, dev_docs/06): entered trap k by
+   **Trap-history features: done and they work** (`dev_docs/08`). Follow-ups: one
+   feature per state / L1 for clean explanations; ablation of history groups;
+   LightGBM on the same features. Original note: (fixed-cohort evidence, dev_docs/06): entered trap k by
    t, steps in trap k so far, current dwell, max trap posterior so far, all causal from
    filtered posteriors; run as `--exp trap_features` and `compare.py` against `restarts10`.
    (Calibration fixed and `n_init` 10 done, dev_docs/07. EM finds the K≥6 optimum in only

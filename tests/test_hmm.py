@@ -115,3 +115,22 @@ def test_restart_lls_recorded_and_saved(tmp_path):
     assert max(m.restart_ll_) == pytest.approx(m.score(seqs) / total)  # best restart kept
     m.save(tmp_path / "m.npz")
     assert CategoricalHMM.load(tmp_path / "m.npz").restart_ll_ == pytest.approx(m.restart_ll_)
+
+
+def test_history_features_are_causal_and_correct():
+    from hmm_agents.features import (history_from_filtered, hmm_history_features,
+                                     hmm_history_names)
+    rng = np.random.default_rng(2)
+    seqs = [rng.integers(0, 4, 25) for _ in range(30)]
+    m = CategoricalHMM(n_states=3, n_symbols=4, n_iter=10, n_init=1).fit(seqs)
+    full = m.filter(seqs)
+    pref = m.filter([s[:10] for s in seqs])
+    # features at t from the full sequence == features from the prefix alone (causal)
+    assert np.allclose(hmm_history_features(full, 10), hmm_history_features(pref, 10))
+    assert hmm_history_features(full, 10).shape == (30, len(hmm_history_names(3)))
+    # hand example: argmax path 0,0,1,1,1,2 -> entered {1}, dwell 1, 2 switches
+    f = np.eye(3)[[0, 0, 1, 1, 1, 2]] * 0.8 + 0.2 / 3
+    h = history_from_filtered(f)
+    occ, mx, ent, dwell, sw = h[:3], h[3:6], h[6:9], h[9], h[10]
+    assert np.allclose(occ, f.mean(0)) and np.allclose(mx, f.max(0))
+    assert list(ent) == [0, 1, 0] and dwell == 1 and sw == pytest.approx(2 / 6)
