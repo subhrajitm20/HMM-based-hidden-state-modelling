@@ -29,8 +29,8 @@ models be swapped while evaluation stays identical.
 
 ## Hard rules (don't break these)
 
-1. **Don't touch `test`** until the final report run (`05_early_prediction.py
-   --eval-split test --final`). Make every decision on `val`, or on CV within the training splits.
+1. **Don't touch `test`** until the final report run (`run_experiment.py <exp> --mode
+   test --final`). Make every decision on `val`, or on CV within the training splits.
 2. Prediction features at prefix *t* use **only steps 1..t** and **forward filtering**.
    Viterbi and smoothing are for interpretation only.
 3. At prefix *t*, score only runs with `n_steps > t`.
@@ -53,14 +53,16 @@ src/hmm_agents/
   data.py                   download shards; build runs table (one row per run, per-step lists)
   splits.py                 frozen split table: build (00), lookup + hash fallback (02)
   hmm.py                    CategoricalHMM from scratch (Baum-Welch, filter, smooth, viterbi, BIC)
-  features.py               prefix behaviour features, HMM features, z-scoring within model
+  features.py               prefix feature groups: behaviour, HMM, trap history, n-grams
+  encoding.py               shared per-step numeric encoder (19-D) for sequence models
   models/                   FailurePredictor contract (base.py), registry, FeatureLR baselines
   runner.py                 protocol runner: cv / val / test, leakage check, provenance
   evaluate.py               model-agnostic harness: predictions table -> metrics with
                             issue-bootstrap CIs, cohorts, paired diffs, stopping trade-off
   viz.py                    figures
 scripts/00_make_splits.py   run ONCE: writes configs/splits.csv (refuses to overwrite)
-scripts/01..05_*.py         download -> preprocess -> train HMM -> interpret -> early prediction
+scripts/01..04_*.py         download -> preprocess -> train HMM -> interpret (03/04: HMM
+                            interpretation only; 03 picks K on val, replaced in item 8)
 configs/splits.csv          committed frozen issue -> split table
 logs/test_access.log        committed record of every test-split evaluation
 scripts/run_experiment.py   THE way to produce results: <exp.yaml> --mode cv|val|test
@@ -70,12 +72,12 @@ scripts/compare.py          paired comparison of any two <exp_dir>:<method>
 scripts/validate_parser.py  writes docs/parser_validation.md (20-run sheet to check by hand)
 scripts/experiments/        one-off experiments (expNN_*.py), output to results/experiments/
 tests/                      pytest; HMM checked against brute force and hmmlearn; parser cases
-dev_docs/                   numbered design log (00 intro, 01 setup, 02 parser, 03 first run, 04 frozen splits, 05 baseline, 06 eval harness, 07 calibration + restarts, 08 trap history, 09 model interface + runner, 10 CV confirmation, …)
+dev_docs/                   numbered design log (00 intro, 01 setup, 02 parser, 03 first run, 04 frozen splits, 05 baseline, 06 eval harness, 07 calibration + restarts, 08 trap history, 09 model interface + runner, 10 CV confirmation, 11 readiness, 12 HMM vs n-gram, …)
 data/ models/ results/      generated, git-ignored; experiments in results/<exp>/<split>/
 ```
 
 Run things with `.venv/bin/python` (Python 3.14 venv, package installed with `pip install -e .`).
-`pytest` runs 95 tests in about 4 s. `02_preprocess.py` on all shards takes about 2 min.
+`pytest` runs 102 tests in about 10 s. `02_preprocess.py` on all shards takes about 2 min.
 
 ## Vocabulary
 
@@ -132,6 +134,13 @@ Done:
   the data). CV pooling bug fixed (AUROC within folds).
   **Val confirmation** (once, logged): primary +0.021 [+0.006, +0.036]; hmm_hist+beh vs
   ngram+beh a tie at every t. Item 7 closed.
+- **HMM vs n-gram diagnostics** (`dev_docs/12`, CV): the n-gram edge was the data budget
+  (2× data: +0.034 at t=30). At equal data, HMM ≈ n-gram at t ≤ 20 and better at t=5/30.
+  HMM features subsume n-grams; trigrams don't help. Next: give the HMM model the full
+  data (7c).
+- **Readiness for new models** (`dev_docs/11`): seeds, tuning grids, grouped holdout,
+  saved models, shared step encoder, end-to-end runner test; legacy `05` retired.
+  Refactored runner reproduces previous CV predictions bit-for-bit.
 - Switched to all 12 shards. `data/processed/runs.parquet` was rebuilt with the final parser.
 - exp01 settled two parser decisions (empty search = error; "passed" = suite OR success
   message). Neither affects prediction.
@@ -156,8 +165,9 @@ Not done / caveats:
 ## Next steps
 
 **The to-do list is `docs/CHECKLIST.md`.** Work it top to bottom and tick items there; don't
-keep a second list here. Current item: **7b. HMM vs n-gram diagnostics** (CV only): equal data budget, HMM on top
-of n-grams, cross-fitted HMM. Item 7 is closed (`dev_docs/10`).
+keep a second list here. Current item: **7c. Full data budget for the HMM model** (`hmm.fit_on: all` vs the 50/50
+split, CV). 7b done (`dev_docs/12`); readiness R0–R5, R7 done (`dev_docs/11`); R6
+(environment) is the user's.
 **All work follows `docs/PROTOCOL.md`** (signed off): develop by CV inside train, val only
 for pre-declared confirmations (logged), test once.
 Principle: make the comparison correct before making the models better. The HMM is the
@@ -165,8 +175,9 @@ main baseline that later models (LightGBM, hazard, HSMM, GRU, neural HMM) will b
 against.
 
 Key context for upcoming items:
-- The baselines to beat are **`ngram+behavior` and `hmm_hist+behavior`** (`dev_docs/10`).
-  Any new model must beat the n-gram baseline, not just behaviour features.
+- The baselines to beat are **`ngram+behavior` and `hmm_hist+behavior`** (`dev_docs/10`,
+  `12`). Any new model must beat the n-gram baseline, not just behaviour features. Compare
+  at **equal data budgets** (the HMM model's LR currently sees half the train runs).
 - In CV mode, AUROC is computed within folds (pooled out-of-fold AUROC is biased by
   fold-specific intercepts). Use `--rescore` to re-score saved predictions.
 - K=8 wins only because it is the grid maximum. EM finds the K ≥ 6 optimum in 1/10
@@ -179,15 +190,19 @@ Key context for upcoming items:
 New models: subclass `models.base.FailurePredictor` (fit / predict_proba on
 `prefix_view(runs, t)`), register it in `models/__init__.py`, list it in an experiment
 file, and run it with `scripts/run_experiment.py`. The runner enforces the data budget and
-the leakage check (`dev_docs/09`). `05_early_prediction.py` is pre-protocol legacy.
+the leakage check (`dev_docs/09`). Sequence models use the shared step encoder
+(`encoding.py`) and `group_holdout` for early stopping; set `stochastic = True` if the fit
+depends on the seed; add `seeds:` and optional `grid:` (≤ 20 configs, tuned in CV, reused in
+val/test). How-to and the design note on categorical observations for Kalman/SLDS:
+`dev_docs/11`.
 
 Any model writes a predictions table `method, run_id, instance_id, t, p_fail, fail,
 n_steps` (only runs with n_steps > t) to `results/<exp>/<split>/predictions.parquet`;
 `evaluate.evaluate_experiment` / `print_report` / `paired_diff` do the rest. Claims of
 "A beats B" need the **paired** CI (`scripts/compare.py` or `paired.csv`) to exclude 0
 at the primary endpoint (t=10; `docs/PROTOCOL.md` §5).
-LRs used `class_weight="balanced"` up to dev_docs/06 (Brier worse than prior); now
-`early.class_weight: null` (calibrated), dev_docs/07.
+LRs used `class_weight="balanced"` up to dev_docs/06 (Brier worse than prior); now the
+FeatureLR default is `class_weight: null` (calibrated), dev_docs/07.
 
 ## Gotchas
 

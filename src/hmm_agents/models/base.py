@@ -10,7 +10,9 @@ only whitelisted per-run columns are kept (no outcome, length, or split). It can
 """
 from __future__ import annotations
 
+import pickle
 from abc import ABC, abstractmethod
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -36,10 +38,27 @@ def prefix_view(runs: pd.DataFrame, t: int) -> pd.DataFrame:
     return out
 
 
+def group_holdout(runs: pd.DataFrame, frac: float, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """Split TRAIN runs into (fit_mask, holdout_mask) by ISSUE, for early stopping or
+    internal model selection inside `fit`. Never split by run: runs of the same issue are
+    strongly correlated, so a run-level holdout leaks and stops training too late."""
+    issues = np.array(sorted(runs["instance_id"].unique()))
+    rng = np.random.default_rng(seed)
+    held = set(rng.choice(issues, size=max(1, int(round(frac * len(issues)))), replace=False))
+    hold = runs["instance_id"].isin(held).to_numpy()
+    return ~hold, hold
+
+
 class FailurePredictor(ABC):
-    """Base class. Subclasses set `name` and implement fit / predict_proba."""
+    """Base class. Subclasses set `name` and implement fit / predict_proba.
+
+    `stochastic`: True if the fitted model depends on the seed (EM, neural nets). The
+    runner repeats stochastic models over the experiment's seeds (docs/PROTOCOL.md §3)
+    and fits deterministic ones once.
+    """
 
     name: str = "unnamed"
+    stochastic: bool = True
 
     @abstractmethod
     def fit(self, runs: pd.DataFrame, y_fail: np.ndarray,
@@ -57,3 +76,14 @@ class FailurePredictor(ABC):
 
     def get_config(self) -> dict[str, Any]:
         return {"name": self.name}
+
+    # Persistence: pickle by default. Override for models that hold e.g. torch modules
+    # (save the state_dict + config instead).
+    def save(self, path: Path) -> None:
+        with open(path, "wb") as f:
+            pickle.dump(self, f, protocol=pickle.HIGHEST_PROTOCOL)
+
+    @classmethod
+    def load(cls, path: Path) -> "FailurePredictor":
+        with open(path, "rb") as f:
+            return pickle.load(f)

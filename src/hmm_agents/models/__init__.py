@@ -1,7 +1,7 @@
 """Model registry: experiment configs refer to models by `type`."""
 from __future__ import annotations
 
-from .base import FailurePredictor, prefix_view
+from .base import FailurePredictor, group_holdout, prefix_view
 from .feature_lr import FeatureLR
 
 REGISTRY: dict[str, type[FailurePredictor]] = {
@@ -17,4 +17,4 @@ def build_model(spec: dict, seed: int = 0) -> FailurePredictor:
     return REGISTRY[kind](**spec, seed=seed)
 
 
-__all__ = ["FailurePredictor", "prefix_view", "build_model", "REGISTRY", "FeatureLR"]
+__all__ = ["FailurePredictor", "group_holdout", "prefix_view", "build_model", "REGISTRY", "FeatureLR"]

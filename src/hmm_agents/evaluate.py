@@ -276,18 +276,6 @@ def check_predictions(pred: pd.DataFrame) -> None:
         raise ValueError("p_fail must be a probability in [0, 1]")
 
 
-def evaluate_experiment(exp_dir: Path, split_file: Path | None, n_boot: int, seed: int,
-                        fixed_min_steps: int, stop_fracs) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Read <exp_dir>/predictions.parquet; write metrics.csv and tradeoff.csv."""
-    pred = pd.read_parquet(exp_dir / "predictions.parquet")
-    seen = training_repos(split_file) if split_file and split_file.exists() else None
-    metrics = compute_metrics(pred, n_boot, seed, fixed_min_steps, seen)
-    trade = tradeoff(pred, stop_fracs)
-    metrics.to_csv(exp_dir / "metrics.csv", index=False)
-    trade.to_csv(exp_dir / "tradeoff.csv", index=False)
-    return metrics, trade
-
-
 def format_metrics(metrics: pd.DataFrame, cohort: str = "alive",
                    metric: str = "auroc") -> pd.DataFrame:
     """Wide table: rows = t, columns = methods, cells = 'point [lo, hi]'."""

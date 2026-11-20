@@ -1,14 +1,15 @@
 """Prefix features for early failure prediction.
 
 Every feature for prefix length t uses ONLY steps 1..t of the run. HMM features
-come from the forward (filtering) recursion, never Viterbi/smoothing.
+come from the forward (filtering) recursion, never Viterbi/smoothing. Models assemble
+these groups themselves (models/feature_lr.py); z-scoring within acting model lives
+there too (WithinModelScaler).
 """
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
-from .hmm import CategoricalHMM
 from .parsing import ACTIONS
 
 BEHAVIOR_FEATURES = [
@@ -90,12 +91,27 @@ def ngram_features(symbol_prefixes: list, t: int) -> np.ndarray:
     return out
 
 
-def hmm_features(hmm: CategoricalHMM, sequences: list[np.ndarray], t: int) -> np.ndarray:
-    """[P(z_t = k | x_1..t) for k] + [mean log-lik per step of the prefix]."""
-    prefixes = [np.asarray(s[:t]) for s in sequences]
-    filt = np.stack([f[-1] for f in hmm.filter(prefixes)])
-    ll = hmm.score_samples(prefixes) / np.array([len(p) for p in prefixes])
-    return np.column_stack([filt, ll])
+def trigram_matrix(symbol_prefixes: list, t: int):
+    """Sparse (n_runs x S^3) trigram frequencies of the first t symbols. Most of the
+    1,728 possible trigrams never occur, so callers keep only frequent columns."""
+    from scipy import sparse
+
+    from .parsing import SYMBOLS
+    S = len(SYMBOLS)
+    rows, cols, vals = [], [], []
+    for r, s in enumerate(symbol_prefixes):
+        s = np.asarray(s[:t], int)
+        if len(s) < 3:
+            continue
+        ids, cnt = np.unique(s[:-2] * S * S + s[1:-1] * S + s[2:], return_counts=True)
+        rows += [r] * len(ids); cols += list(ids); vals += list(cnt / (len(s) - 2))
+    return sparse.csr_matrix((vals, (rows, cols)), shape=(len(symbol_prefixes), S ** 3))
+
+
+def trigram_name(i: int) -> str:
+    from .parsing import SYMBOLS
+    S = len(SYMBOLS)
+    return f"tri_{SYMBOLS[i // (S * S)]}>{SYMBOLS[(i // S) % S]}>{SYMBOLS[i % S]}"
 
 
 def hmm_feature_names(K: int) -> list[str]:
@@ -139,41 +155,3 @@ def hmm_history_features(filtered: list[np.ndarray], t: int) -> np.ndarray:
 def hmm_history_names(K: int) -> list[str]:
     return ([f"occ_state_{k}" for k in range(K)] + [f"max_state_{k}" for k in range(K)]
             + [f"entered_state_{k}" for k in range(K)] + ["cur_dwell", "switch_rate"])
-
-
-def build_prefix_table(df: pd.DataFrame, hmm: CategoricalHMM, t: int) -> pd.DataFrame:
-    """Rows = runs still running after t steps (n_steps > t), so the prefix never
-    contains the final step (which would leak e.g. an early submit)."""
-    alive = df[df["n_steps"] > t].reset_index(drop=True)
-    beh = pd.DataFrame([behavior_features(r, t) for _, r in alive.iterrows()])
-    prefixes = [np.asarray(s[:t]) for s in alive["symbols"]]
-    filtered = hmm.filter(prefixes)
-    ll = hmm.score_samples(prefixes) / np.array([len(p) for p in prefixes])
-    hm = pd.DataFrame(np.column_stack([np.stack([f[-1] for f in filtered]), ll]),
-                      columns=hmm_feature_names(hmm.n_states))
-    hist = pd.DataFrame(hmm_history_features(filtered, t),
-                        columns=hmm_history_names(hmm.n_states))
-    meta = alive[["run_id", "instance_id", "model_name", "target", "n_steps", "split"]]
-    return pd.concat([meta, beh, hm, hist], axis=1)
-
-
-def normalize_within_model(train: pd.DataFrame, others: list[pd.DataFrame],
-                           cols: list[str]) -> list[pd.DataFrame]:
-    """z-score each feature using the acting model's mean/std from `train`, so the
-    value says how unusual the behavior is *for that model*. Unseen models fall
-    back to global statistics."""
-    g_mu, g_sd = train[cols].mean(), train[cols].std().replace(0, 1).fillna(1)
-    stats = train.groupby("model_name")[cols].agg(["mean", "std"])
-    out = []
-    for frame in [train, *others]:
-        frame = frame.copy()
-        frame[cols] = frame[cols].astype(float)
-        for model, idx in frame.groupby("model_name").groups.items():
-            if model in stats.index:
-                mu = stats.loc[model].xs("mean", level=1)
-                sd = stats.loc[model].xs("std", level=1).replace(0, 1).fillna(1)
-            else:
-                mu, sd = g_mu, g_sd
-            frame.loc[idx, cols] = ((frame.loc[idx, cols] - mu) / sd).to_numpy()
-        out.append(frame)
-    return out

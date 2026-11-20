@@ -18,7 +18,7 @@ python -m venv .venv
 # macOS/Linux:           source .venv/bin/activate
 pip install -r requirements.txt
 pip install -e .          # makes `import hmm_agents` work everywhere
-pytest                    # 93 tests, a few seconds
+pytest                    # 102 tests, ~10 s
 ```
 
 ## Run the pipeline
@@ -32,9 +32,8 @@ python scripts/03_train_hmm.py             # Baum-Welch for each K, pick K on va
 python scripts/04_interpret.py             # Viterbi, state occupancy, transition diffs
 python scripts/run_experiment.py configs/experiments/confirm_trap_features.yaml --mode cv   # development (docs/PROTOCOL.md)
 python scripts/run_experiment.py configs/experiments/confirm_trap_features.yaml --mode val  # pre-declared confirmation, logged
-python scripts/05_early_prediction.py --exp baseline     # legacy (pre-protocol) script
 python scripts/compare.py results/baseline/val:behavior results/baseline/val:hmm+behavior
-python scripts/05_early_prediction.py --eval-split test --final   # ONLY for the final report (logged)
+python scripts/run_experiment.py configs/experiments/<final>.yaml --mode test --final   # ONLY for the final report (logged)
 python scripts/validate_parser.py --n 20   # sheet for the manual parser check
 ```
 

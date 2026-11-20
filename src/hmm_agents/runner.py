@@ -7,7 +7,10 @@
 
 Every model gets the same train runs (§2), only ever sees prefix_view(runs, t) at
 prediction time, and must pass the prefix-invariance / batch-independence check
-(§7). Output: results/<experiment>/<mode>/ with predictions, metrics, provenance.
+(§7). Stochastic models are repeated over the experiment's seeds; model `grid`s are
+tuned in CV (<= 20 configs) and the choice reused in val/test (§3). Fitted val/test
+models are saved. Output: results/<experiment>/<mode>/ with predictions, metrics,
+paired comparisons, seed summary, tuning, models/, provenance.
 """
 from __future__ import annotations
 
@@ -24,11 +27,12 @@ import yaml
 
 from .config import ROOT
 from .evaluate import (compute_metrics, paired_diff, print_report, tradeoff,
-                       training_repos)
+                       training_repos, weighted_auroc)
 from .features import clear_feature_cache
 from .models import FailurePredictor, build_model, prefix_view
 from .models.base import STEP_COLUMNS
 from .splits import TRAIN_SPLITS, load_folds
+from .viz import plot_auroc
 
 MODES = ("cv", "val", "test")
 
@@ -96,10 +100,10 @@ def provenance(cfg: dict) -> dict[str, Any]:
     }
 
 
-def _log_access(mode: str, exp: dict, prov: dict) -> None:
-    log = ROOT / "logs" / f"{mode}_runs.log" if mode == "val" else \
-        ROOT / "logs" / "test_access.log"
-    log.parent.mkdir(exist_ok=True)
+def _log_access(mode: str, exp: dict, prov: dict, cfg: dict) -> None:
+    logs = Path(cfg["paths"].get("logs", ROOT / "logs"))
+    log = logs / ("val_runs.log" if mode == "val" else "test_access.log")
+    log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, "a", encoding="utf-8") as f:
         f.write(f"{prov['timestamp']}\t{getpass.getuser()}\texp={exp['name']}"
                 f"\tcommit={prov['git_commit']}{'+dirty' if prov['git_dirty'] else ''}"
@@ -110,10 +114,13 @@ def _log_access(mode: str, exp: dict, prov: dict) -> None:
 # Running
 # ---------------------------------------------------------------------------
 
-def _predict_rows(model, runs, t) -> pd.DataFrame:
+MAX_GRID = 20  # docs/PROTOCOL.md §3: at most 20 configurations per model family
+
+
+def _predict_rows(model, runs, t, method: str) -> pd.DataFrame:
     alive = runs[runs["n_steps"] > t].reset_index(drop=True)
     p = model.predict_proba(prefix_view(alive, t), t)
-    return pd.DataFrame({"method": model.name, "run_id": alive["run_id"].to_numpy(),
+    return pd.DataFrame({"method": method, "run_id": alive["run_id"].to_numpy(),
                          "instance_id": alive["instance_id"].to_numpy(), "t": t,
                          "p_fail": np.asarray(p, float), "fail": ~alive["target"].to_numpy(bool),
                          "n_steps": alive["n_steps"].to_numpy(),
@@ -126,9 +133,66 @@ def _fit(spec, train, prefixes, seed) -> FailurePredictor:
                      prefixes)
 
 
+def expand_grid(grid: dict | None) -> list[dict]:
+    """{"C": [0.1, 1], "K": [6, 8]} -> 4 dicts. None/{} -> [{}]."""
+    combos = [{}]
+    for key, values in (grid or {}).items():
+        combos = [{**c, key: v} for c in combos for v in values]
+    if len(combos) > MAX_GRID:
+        raise ValueError(f"grid has {len(combos)} configs; the protocol allows {MAX_GRID}")
+    return combos
+
+
+def _method_name(name: str, seed: int, multi_seed: bool) -> str:
+    return f"{name}@s{seed}" if multi_seed else name
+
+
+def _cv_predictions(spec, train, folds, prefixes, seed, method) -> tuple[list, dict]:
+    preds, config = [], None
+    for k in sorted(folds.unique()):
+        tr = train[folds != k].reset_index(drop=True)
+        ho = train[folds == k].reset_index(drop=True)
+        model = _fit(spec, tr, prefixes, seed)
+        if k == folds.min():
+            for t in prefixes:
+                check_prefix_invariance(model, ho, t, seed=seed)
+            config = model.get_config()
+        preds += [_predict_rows(model, ho, t, method) for t in prefixes]
+        print(f"   fold {int(k)}: fit on {len(tr):,} runs, scored {len(ho):,}")
+    return preds, config
+
+
+def _primary_score(preds: list[pd.DataFrame], folds_map: pd.Series, t: int) -> float:
+    """Within-fold AUROC at the primary prefix (alive cohort): the tuning criterion."""
+    p = pd.concat(preds, ignore_index=True)
+    p = p[p["t"] == t]
+    return float(weighted_auroc(p["p_fail"].to_numpy(float), p["fail"].to_numpy(float),
+                                np.ones((1, len(p))),
+                                p["instance_id"].map(folds_map).to_numpy())[0])
+
+
+def _expand_pairs(pairs, multi: dict[str, bool], seeds: list[int]) -> list[tuple[str, str]]:
+    out = []
+    for a, b in pairs or []:
+        for s in seeds:
+            pair = (_method_name(a, s, multi.get(a, False)), _method_name(b, s, multi.get(b, False)))
+            if pair not in out:
+                out.append(pair)
+    return out
+
+
 def run_experiment(exp: dict, cfg: dict, mode: str, final: bool = False,
                    n_boot: int | None = None) -> Path:
-    """exp: parsed configs/experiments/<name>.yaml. Returns the output directory."""
+    """exp: parsed configs/experiments/<name>.yaml. Returns the output directory.
+
+    Optional experiment keys:
+      seeds: [0, 1, 2]   stochastic models are fitted once per seed (method "name@s<seed>");
+                         deterministic ones once. Default: [cfg.seed].
+    Optional model-spec key:
+      grid: {param: [values]}  (<= 20 configs) tuned in CV mode by within-fold AUROC at
+                         eval.primary_t; the choice is saved to results/<exp>/cv/tuning.yaml
+                         and reused automatically in val/test mode.
+    """
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
     if mode == "test" and not final:
@@ -137,53 +201,101 @@ def run_experiment(exp: dict, cfg: dict, mode: str, final: bool = False,
         raise SystemExit("val/test runs need a pre-declared `claim` in the experiment file "
                          "(docs/PROTOCOL.md §4).")
     clear_feature_cache()
-    seed, prefixes = cfg["seed"], exp.get("prefixes", cfg["early"]["prefixes"])
+    prefixes = exp.get("prefixes", cfg["early"]["prefixes"])
+    seeds = list(exp.get("seeds", [cfg["seed"]]))
     ev = cfg["eval"]
+    primary_t = ev.get("primary_t", 10)
     n_boot = ev["n_boot"] if n_boot is None else n_boot
 
     runs = pd.read_parquet(cfg["paths"]["processed"] / "runs.parquet")
     train = runs[runs["split"].isin(TRAIN_SPLITS)].reset_index(drop=True)
+    folds_map = load_folds(ROOT / cfg["split"]["folds_file"])
     prov = provenance(cfg)
     out = cfg["paths"]["results"] / exp["name"] / mode
     out.mkdir(parents=True, exist_ok=True)
+    tuning_file = cfg["paths"]["results"] / exp["name"] / "cv" / "tuning.yaml"
+    chosen: dict[str, dict] = {}
+    if mode != "cv" and any("grid" in m for m in exp["models"]):
+        if not tuning_file.exists():
+            raise SystemExit(f"{tuning_file} missing: run --mode cv first to tune the grid.")
+        chosen = yaml.safe_load(tuning_file.read_text()) or {}
     if mode in ("val", "test"):
-        _log_access(mode, exp, prov)
+        _log_access(mode, exp, prov, cfg)
 
-    preds, coefs, configs = [], [], {}
+    preds, coefs, configs, multi, tuning_rows = [], [], {}, {}, []
     for spec in exp["models"]:
         name = spec["name"]
-        print(f"\n== {name} ({mode})")
+        base = {k: v for k, v in spec.items() if k != "grid"}
+        grid = spec.get("grid")
+        stochastic = build_model(base, seed=seeds[0]).stochastic
+        model_seeds = seeds if stochastic else seeds[:1]
+        multi[name] = len(model_seeds) > 1
+        print(f"\n== {name} ({mode}; {'seeds ' + str(model_seeds) if multi[name] else 'seed ' + str(model_seeds[0])})")
+
         if mode == "cv":
-            folds = train["instance_id"].map(load_folds(ROOT / cfg["split"]["folds_file"]))
+            folds = train["instance_id"].map(folds_map)
             if folds.isna().any():
                 raise ValueError("train issues missing from folds file")
-            for k in sorted(folds.unique()):
-                tr, ho = train[folds != k].reset_index(drop=True), train[folds == k].reset_index(drop=True)
-                model = _fit(spec, tr, prefixes, seed)
-                if k == folds.min():
-                    for t in prefixes:
-                        check_prefix_invariance(model, ho, t, seed=seed)
-                preds += [_predict_rows(model, ho, t) for t in prefixes]
-                print(f"   fold {int(k)}: fit on {len(tr):,} runs, scored {len(ho):,}")
+            if grid:  # tune with the first seed, then rerun the winner on the other seeds
+                scored = []
+                for params in expand_grid(grid):
+                    print(f"   config {params}")
+                    p_, c_ = _cv_predictions({**base, **params}, train, folds, prefixes,
+                                             model_seeds[0], _method_name(name, model_seeds[0], multi[name]))
+                    score = _primary_score(p_, folds_map, primary_t)
+                    scored.append((score, params, p_, c_))
+                    tuning_rows.append({"model": name, **{f"param_{k}": v for k, v in params.items()},
+                                        f"cv_auroc_t{primary_t}": score})
+                    print(f"     within-fold AUROC at t={primary_t}: {score:.4f}")
+                best = max(scored, key=lambda r: r[0])  # ties -> first listed
+                chosen[name] = best[1]
+                base = {**base, **best[1]}
+                preds += best[2]
+                configs[_method_name(name, model_seeds[0], multi[name])] = best[3]
+                rest = model_seeds[1:]
+                print(f"   chosen: {best[1]}")
+            else:
+                rest = model_seeds
+            for s in rest:
+                m = _method_name(name, s, multi[name])
+                p_, c_ = _cv_predictions(base, train, folds, prefixes, s, m)
+                preds += p_
+                configs[m] = c_
         else:
+            if grid:
+                if name not in chosen:
+                    raise SystemExit(f"no tuned config for {name!r} in {tuning_file}")
+                base = {**base, **chosen[name]}
+                print(f"   using CV-tuned config {chosen[name]}")
             held = runs[runs["split"] == mode].reset_index(drop=True)
-            model = _fit(spec, train, prefixes, seed)
-            for t in prefixes:
-                check_prefix_invariance(model, held, t, seed=seed)
-            preds += [_predict_rows(model, held, t) for t in prefixes]
-            if hasattr(model, "coefficients"):
-                coefs.append(model.coefficients())
-            print(f"   fit on {len(train):,} train runs, scored {len(held):,} {mode} runs")
-        configs[name] = model.get_config()
+            (out / "models").mkdir(exist_ok=True)
+            for s in model_seeds:
+                m = _method_name(name, s, multi[name])
+                model = _fit(base, train, prefixes, s)
+                for t in prefixes:
+                    check_prefix_invariance(model, held, t, seed=s)
+                preds += [_predict_rows(model, held, t, m) for t in prefixes]
+                if hasattr(model, "coefficients"):
+                    coefs.append(model.coefficients().assign(method=m))
+                model.save(out / "models" / f"{m}.pkl")
+                configs[m] = model.get_config()
+                print(f"   [{m}] fit on {len(train):,} train runs, scored {len(held):,} {mode} "
+                      f"runs; saved models/{m}.pkl")
         print("   prefix-invariance check passed")
+
+    if mode == "cv" and chosen:
+        tuning_file.write_text(yaml.safe_dump(chosen, sort_keys=False))
+        pd.DataFrame(tuning_rows).to_csv(out / "tuning.csv", index=False)
+        print(f"\nTuning choices -> {tuning_file}")
 
     pred = pd.concat(preds, ignore_index=True)
     if mode == "cv":  # within-fold AUROC / trade-off (dev_docs/10)
-        pred["fold"] = pred["instance_id"].map(load_folds(ROOT / cfg["split"]["folds_file"]))
+        pred["fold"] = pred["instance_id"].map(folds_map)
     pred.to_parquet(out / "predictions.parquet", index=False)
     if coefs:
         pd.concat(coefs, ignore_index=True).to_csv(out / "coefficients.csv", index=False)
-    score_predictions(pred, exp, cfg, mode, out, n_boot, prov, configs, prefixes)
+    exp_run = {**exp, "_expanded_pairs": _expand_pairs(exp.get("paired"), multi, seeds)}
+    score_predictions(pred, exp_run, cfg, mode, out, n_boot, prov, configs, prefixes)
     return out
 
 
@@ -197,17 +309,53 @@ def score_predictions(pred, exp, cfg, mode, out, n_boot, prov=None, configs=None
     print(f"\nBootstrapping {n_boot} issue resamples ...")
     metrics = compute_metrics(pred, n_boot, seed, ev["fixed_min_steps"], seen)
     trade = tradeoff(pred, ev["stop_fracs"])
+    pairs = exp.get("_expanded_pairs")
+    if pairs is None:  # rescoring an older result: pairs exist only if all methods do
+        pairs = [tuple(p) for p in exp.get("paired", [])]
+    pairs = [(a, b) for a, b in pairs if {a, b} <= set(pred["method"])]
     paired = pd.concat([paired_diff(pred, a, b, n_boot, seed, ev["fixed_min_steps"], seen)
-                        for a, b in exp.get("paired", [])], ignore_index=True) \
-        if exp.get("paired") else pd.DataFrame()
+                        for a, b in pairs], ignore_index=True) if pairs else pd.DataFrame()
     metrics.to_csv(out / "metrics.csv", index=False)
     trade.to_csv(out / "tradeoff.csv", index=False)
     paired.to_csv(out / "paired.csv", index=False)
+    summary = seed_summary(metrics, paired)
+    if summary is not None:
+        summary.to_csv(out / "seed_summary.csv", index=False)
+    exp_clean = {k: v for k, v in exp.items() if not k.startswith("_")}
     with open(out / "config.yaml", "w", encoding="utf-8") as f:
-        yaml.safe_dump({"experiment": exp, "mode": mode, "provenance": prov,
+        yaml.safe_dump({"experiment": exp_clean, "mode": mode, "provenance": prov,
                         "models": configs, "prefixes": prefixes, "n_boot": n_boot,
                         "leakage_check": "passed"}, f, sort_keys=False)
     print_report(metrics, trade, paired)
+    if summary is not None:
+        print("\nAcross seeds (alive cohort; mean [min, max]):")
+        alive = summary[summary.cohort == "alive"]
+        for _, r in alive.iterrows():
+            print(f"  t={int(r['t']):3d}  {r['kind']:<8} {r['item']:<40} {r['mean']:+.3f} "
+                  f"[{r['min']:+.3f}, {r['max']:+.3f}]  (n_seeds={int(r['n_seeds'])})")
+    plot_auroc(metrics, out, mode)
+
+
+def seed_summary(metrics: pd.DataFrame, paired: pd.DataFrame) -> pd.DataFrame | None:
+    """For methods run with several seeds ("name@s<seed>"): mean / sd / min / max of
+    AUROC and of paired ΔAUROC across seeds. None if no method has several seeds."""
+    rows = []
+    m = metrics[metrics["method"].str.contains("@s", regex=False)]
+    if len(m):
+        m = m.assign(item=m["method"].str.rsplit("@s", n=1).str[0])
+        g = m.groupby(["item", "cohort", "t"])["auroc"]
+        rows.append(g.agg(["mean", "std", "min", "max", "size"]).reset_index()
+                    .rename(columns={"size": "n_seeds"}).assign(kind="auroc"))
+    if len(paired):
+        pp = paired[paired["a"].str.contains("@s", regex=False)
+                    | paired["b"].str.contains("@s", regex=False)]
+        if len(pp):
+            strip = lambda x: x.str.rsplit("@s", n=1).str[0]  # noqa: E731
+            pp = pp.assign(item=strip(pp["b"]) + " - " + strip(pp["a"]))
+            g = pp.groupby(["item", "cohort", "t"])["d_auroc"]
+            rows.append(g.agg(["mean", "std", "min", "max", "size"]).reset_index()
+                        .rename(columns={"size": "n_seeds"}).assign(kind="d_auroc"))
+    return pd.concat(rows, ignore_index=True) if rows else None
 
 
 def rescore(exp: dict, cfg: dict, mode: str, n_boot: int | None = None) -> Path:

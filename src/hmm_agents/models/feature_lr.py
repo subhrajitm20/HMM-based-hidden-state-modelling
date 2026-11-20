@@ -9,6 +9,8 @@ Feature groups:
     hmm       filtered P(z_t = k | x_1..t) + mean log-lik per step
     hmm_hist  trap-history summary of the filtered posteriors (dev_docs/08)
     ngram     symbol unigram + bigram frequencies of the prefix (plain sequence baseline)
+    trigram   symbol trigram frequencies; only trigrams present in >= trigram_min_frac of
+              the training prefixes at that t are kept (chosen in fit, per t)
 
 HMM groups need an HMM. It is fitted inside `fit` on the train runs whose frozen split
 is `hmm_train`, and the LR on those that are `clf_train` (so HMM features of the LR's
@@ -31,7 +33,7 @@ from sklearn.linear_model import LogisticRegression
 from ..config import ROOT
 from ..features import (BEHAVIOR_FEATURES, CONTEXT_FEATURES, behavior_table,
                         hmm_feature_names, hmm_history_features, hmm_history_names,
-                        ngram_features, ngram_names)
+                        ngram_features, ngram_names, trigram_matrix, trigram_name)
 from ..hmm import CategoricalHMM
 from ..parsing import SYMBOLS
 from .base import FailurePredictor, prefix_view
@@ -43,7 +45,7 @@ HMM_DEFAULTS = {"K": 8, "n_init": 10, "n_iter": 100, "tol": 1e-4, "pseudocount":
 
 class WithinModelScaler:
     """z-score each column with the acting model's train mean/std (global stats for
-    unseen models); identical math to features.normalize_within_model."""
+    unseen models). Same math as the pre-protocol 05 script (verified in dev_docs/09)."""
 
     def fit(self, X: pd.DataFrame, model_name: pd.Series) -> "WithinModelScaler":
         X = X.astype(float)
@@ -101,24 +103,29 @@ def fit_or_load_hmm(runs: pd.DataFrame, settings: dict, seed: int,
 class FeatureLR(FailurePredictor):
     def __init__(self, name: str, groups: list[str], C: float = 1.0,
                  class_weight: str | None = None, normalize_within_model: bool = True,
-                 fit_on: str = "all", hmm: dict | None = None, seed: int = 0):
+                 fit_on: str = "all", hmm: dict | None = None,
+                 trigram_min_frac: float = 0.01, seed: int = 0):
         """fit_on: which train runs the LR uses when no HMM is involved: "all" (the
         protocol default) or "clf_train" (only to reproduce pre-protocol results).
         With HMM groups the LR always uses clf_train (the HMM uses hmm_train)."""
         self.name, self.groups, self.C, self.class_weight = name, list(groups), C, class_weight
         self.normalize, self.fit_on, self.seed = normalize_within_model, fit_on, seed
+        self.trigram_min_frac = trigram_min_frac
+        self.tri_cols_: dict[int, np.ndarray] = {}
         self.needs_hmm = bool(HMM_GROUPS & set(self.groups))
+        self.stochastic = self.needs_hmm  # only the HMM fit depends on the seed
         self.hmm_settings = {**HMM_DEFAULTS, **(hmm or {})} if self.needs_hmm else None
-        unknown = set(self.groups) - {"context", "behavior", "ngram", *HMM_GROUPS}
+        unknown = set(self.groups) - {"context", "behavior", "ngram", "trigram", *HMM_GROUPS}
         if unknown:
             raise ValueError(f"unknown feature groups {unknown}")
 
     # ------------------------------------------------------------------ features
-    def columns(self) -> list[str]:
+    def columns(self, t: int | None = None) -> list[str]:
         K = self.hmm_.n_states if self.needs_hmm else 0
         names = {"context": CONTEXT_FEATURES, "behavior": BEHAVIOR_FEATURES,
                  "hmm": hmm_feature_names(K) if K else [],
-                 "hmm_hist": hmm_history_names(K) if K else [], "ngram": ngram_names()}
+                 "hmm_hist": hmm_history_names(K) if K else [], "ngram": ngram_names(),
+                 "trigram": [trigram_name(i) for i in self.tri_cols_.get(t, [])]}
         return [c for g in self.groups for c in names[g]]
 
     def features(self, pv: pd.DataFrame, t: int) -> pd.DataFrame:
@@ -128,6 +135,10 @@ class FeatureLR(FailurePredictor):
         if "ngram" in self.groups:
             parts.append(pd.DataFrame(ngram_features(list(pv["symbols"]), t),
                                       columns=ngram_names()))
+        if "trigram" in self.groups:
+            cols = self.tri_cols_[t]
+            parts.append(pd.DataFrame(trigram_matrix(list(pv["symbols"]), t)[:, cols].toarray(),
+                                      columns=[trigram_name(i) for i in cols]))
         if self.needs_hmm:
             seqs = [np.asarray(s) for s in pv["symbols"]]
             filt = self.hmm_.filter(seqs)
@@ -138,7 +149,7 @@ class FeatureLR(FailurePredictor):
             if "hmm_hist" in self.groups:
                 parts.append(pd.DataFrame(hmm_history_features(filt, t),
                                           columns=hmm_history_names(K)))
-        return pd.concat(parts, axis=1)[self.columns()]
+        return pd.concat(parts, axis=1)[self.columns(t)]
 
     # ------------------------------------------------------------------ fit/predict
     def fit(self, runs, y_fail, prefixes):
@@ -155,6 +166,9 @@ class FeatureLR(FailurePredictor):
         for t in prefixes:
             alive = (lr_runs["n_steps"] > t).to_numpy()
             pv = prefix_view(lr_runs[alive], t)
+            if "trigram" in self.groups:  # keep trigrams seen in enough training prefixes
+                present = (trigram_matrix(list(pv["symbols"]), t) > 0).mean(axis=0).A1
+                self.tri_cols_[t] = np.flatnonzero(present >= self.trigram_min_frac)
             X = self.features(pv, t)
             scaler = WithinModelScaler().fit(X, pv["model_name"]) if self.normalize else None
             Xn = scaler.transform(X, pv["model_name"]) if scaler else X.to_numpy(float)
@@ -170,8 +184,7 @@ class FeatureLR(FailurePredictor):
         return clf.predict_proba(Xn)[:, 1]
 
     def coefficients(self) -> pd.DataFrame:
-        cols = self.columns()
-        return pd.concat([pd.DataFrame({"method": self.name, "t": t, "feature": cols,
+        return pd.concat([pd.DataFrame({"method": self.name, "t": t, "feature": self.columns(t),
                                         "coef": clf.coef_[0]})
                           for t, (_, clf) in self.per_t_.items()], ignore_index=True)
 
@@ -179,4 +192,7 @@ class FeatureLR(FailurePredictor):
         return {"name": self.name, "type": "feature_lr", "groups": self.groups, "C": self.C,
                 "class_weight": self.class_weight, "normalize_within_model": self.normalize,
                 "fit_on": self.fit_on if not self.needs_hmm else "clf_train (hmm: hmm_train)",
-                "hmm": self.hmm_settings, "seed": self.seed}
+                "hmm": self.hmm_settings, "seed": self.seed,
+                **({"trigram_min_frac": self.trigram_min_frac,
+                    "n_trigrams_kept": {int(t): len(c) for t, c in self.tri_cols_.items()}}
+                   if "trigram" in self.groups else {})}

@@ -14,6 +14,7 @@ import pandas as pd
 
 from hmm_agents.config import ROOT, load_config
 from hmm_agents.evaluate import paired_diff, training_repos
+from hmm_agents.splits import load_folds
 
 ap = argparse.ArgumentParser()
 ap.add_argument("a"); ap.add_argument("b")
@@ -33,13 +34,20 @@ def load(spec: str) -> tuple[Path, str, pd.DataFrame]:
 
 
 (da, ma, pa), (db, mb, pb) = load(args.a), load(args.b)
-la, lb = f"A:{da.name}/{ma}" if da != db else ma, f"B:{db.name}/{mb}" if da != db else mb
+if da.name != db.name:
+    raise SystemExit(f"cannot pair a {da.name} result with a {db.name} result")
+mode = da.name  # results/<exp>/<mode>/
+la = f"A:{da.parent.name}/{ma}" if da != db else ma
+lb = f"B:{db.parent.name}/{mb}" if da != db else mb
 if la == lb:
     raise SystemExit("A and B are the same predictions")
 pred = pd.concat([pa.assign(method=la), pb.assign(method=lb)], ignore_index=True)
+seen = training_repos(ROOT / cfg["split"]["file"])
+if mode == "cv":  # within-fold AUROC (dev_docs/10); repo cohorts meaningless in CV
+    pred["fold"] = pred["instance_id"].map(load_folds(ROOT / cfg["split"]["folds_file"]))
+    seen = None
 ec = cfg["eval"]
-out = paired_diff(pred, la, lb, ec["n_boot"], cfg["seed"], ec["fixed_min_steps"],
-                  training_repos(ROOT / cfg["split"]["file"]))
+out = paired_diff(pred, la, lb, ec["n_boot"], cfg["seed"], ec["fixed_min_steps"], seen)
 if args.cohort:
     out = out[out.cohort == args.cohort]
 cols = ["cohort", "t", "n_runs", "d_auroc", "d_auroc_lo", "d_auroc_hi", "p_b_better_auroc",

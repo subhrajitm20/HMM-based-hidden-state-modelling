@@ -192,6 +192,13 @@ Current best (val): **`hmm_hist+behavior`**, AUROC 0.703 at t=10 and 0.757 at t=
    The one pre-declared val check agreed: the HMM beats behaviour (+0.021 at t=10), and
    it ties with the n-gram summary at every t.
 
+7. **Was the n-gram tie fair?** (`dev_docs/12`) No: the n-gram classifier had twice the
+   training data. With equal data, the HMM ties with n-grams up to step 20 and is better at
+   steps 5 and 30. Adding n-grams to the HMM adds nothing, and trigrams don't help either.
+   So the HMM's 26 trap-history features carry everything 156 n-gram features do, and they
+   have names. The HMM model's real handicap is data: it splits its training runs between
+   fitting the HMM and fitting the classifier. Fixing that is next.
+
 Current best: **`ngram+behavior`** ≈ **`hmm_hist+behavior`**: AUROC ≈ 0.68 (CV) / 0.70
 (val) at t=10.
 *Details: `dev_docs/08_trap_history_features.md`, `dev_docs/10_confirm_trap_features_cv.md`.*
@@ -337,3 +344,40 @@ the same modes (same meaning) and differ only in how they move between them. Tha
 the cleanest contrast: "failing runs go from exploring into the broken-edit loop 3× more
 often". It's checklist item 16. The current setup (one unsupervised HMM plus a classifier,
 plus the transition-difference table) is a cheap version of the same idea.
+
+### Q4. If longer memory (trigrams, HMM states) doesn't help, is that specific to this dataset?
+
+Partly. The precise conclusion would be: *ordering beyond adjacent pairs doesn't help predict
+failure, for these runs, in this representation, at this precision.*
+
+- **History matters; we're testing ordering.** Bigram counts cover the whole prefix
+  (order-insensitive memory). Trap-history features already beat current-state features,
+  so the history of what happened clearly matters. The open question is whether the
+  *order* of events beyond adjacent pairs adds anything.
+- **The alphabet is coarse.** 12 symbols keep only action type and ok/err. Long-range
+  patterns in *content* (returning to a file abandoned 15 steps ago, the same error
+  recurring after a "fix") are invisible to both bigrams and our HMM.
+- **The runs are short.** Median 17 steps, prediction at t ≤ 30.
+- **The scaffold makes failures local.** SWE-agent's linter-gated edit tool produces
+  tight loops (`edit+err → edit+err`) that bigrams catch directly. Other scaffolds or
+  stronger models may fail more slowly (drifting off-task). 93% of runs are one model.
+- **The HMM's memory is short anyway.** A first-order chain over 8 states forgets within a
+  few steps unless it sits in a sticky trap. A GRU (checklist item 19) is the real test of
+  long memory.
+- **"Doesn't help" means "not by more than about 0.01 AUROC"** (CV precision).
+
+Probably general:
+- failure is visible early from behaviour;
+- failure-mode history beats the current mode;
+- agents fall into sticky loops.
+
+Probably specific:
+- the size of the gains;
+- that bigrams suffice;
+- *which* traps appear.
+
+To strengthen the claim:
+- a GRU;
+- richer symbols (file or error identity);
+- per-agent cohorts;
+- ideally, the same pipeline on trajectories from a different agent scaffold.

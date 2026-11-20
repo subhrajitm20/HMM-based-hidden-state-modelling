@@ -8,7 +8,7 @@ Splits:
     hmm_train  - fit the HMM (unsupervised)
     clf_train  - fit the classifier on HMM outputs (avoids optimistic features)
     val        - choose K, regularization, prefix policy
-    test       - touched once, at the end (05_early_prediction.py --eval-split test --final)
+    test       - touched once, at the end (run_experiment.py --mode test --final)
 
 The assignment is made ONCE by `scripts/00_make_splits.py` from raw metadata of all
 12 shards and committed as `configs/splits.csv`. `02_preprocess.py` only looks it

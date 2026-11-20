@@ -38,10 +38,39 @@ limitations audit of 2026-11-19.
 - [x] **7. Re-confirm the trap-history result under the protocol** (`dev_docs/10`).
       Primary confirmed (CV +0.014, val +0.021 at t=10); secondary not supported: the HMM
       features are equivalent to `ngram+behavior`
-- [ ] **7b. Diagnostics (CV): HMM vs n-gram.** `ngram+behavior` with `fit_on: clf_train`
-      (same data budget); `hmm_hist+ngram+behavior` (does the HMM add over n-grams?);
-      cross-fitted HMM so the LR can use all train runs
+- [x] **7b. Diagnostics (CV): HMM vs n-gram** (`dev_docs/12`). The n-gram edge was the
+      data budget; at equal data the HMM ties at t ≤ 20 and wins at t = 5, 30; the HMM
+      subsumes n-grams; trigrams don't help
+- [ ] **7c. Give the HMM model the full data budget.** First `hmm.fit_on: all` (HMM and LR
+      on all train runs; the HMM is unsupervised, so no label leakage) vs the current
+      50/50 split, in CV. Cross-fitting (needs state alignment by emissions) only if
+      that shows optimism
 - [x] Harness fix: within-fold AUROC and trade-off for CV predictions (`dev_docs/10`)
+
+## Phase 1.5: readiness for new model families (SLDS, Kalman/EKF, deep learning)
+
+Audit of 2026-11-19. The evaluation side is model-agnostic; these gaps are on the modelling
+side. Done items are documented in `dev_docs/11`; legacy `05` and its helpers are retired.
+
+- [x] **R0.** `compare.py` used pooled AUROC for CV results; now within-fold, and refuses to
+      pair different modes
+- [x] **R1. End-to-end runner test** on a tiny synthetic `runs.parquet` (the runner is
+      currently checked only by manual smoke runs)
+- [x] **R2. Multiple seeds** in the runner (protocol §3: 3 seeds for stochastic models),
+      with aggregated reporting
+- [x] **R3. Grouped internal validation helper** for early stopping (split train by
+      *issue*, never by run)
+- [x] **R4. Tuning helper**: a grid of ≤ 20 configs per model family, scored by CV on the
+      primary endpoint, grid recorded in the result; val confirms the chosen config
+- [x] **R5. Save fitted models** (val/test mode) next to the results, for explanation work
+      without refitting
+- [ ] **R6. Environment** (owner: user): pin versions (lock file); optional extras for deep learning
+      (torch; check Python 3.14 support) and state-space models (e.g. JAX/dynamax or our
+      own implementation)
+- [x] **R7. Shared step encoder + design note** (`encoding.py`, `dev_docs/11` §4–5): per-step numeric representation for
+      continuous-state models; how SLDS and Kalman/EKF handle *categorical* observations
+      (Gaussian on embeddings vs categorical emissions with approximate filtering).
+      Done when the first continuous model starts.
 
 ## Phase 2: make the HMM baseline sound
 

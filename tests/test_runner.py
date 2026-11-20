@@ -99,3 +99,76 @@ def test_ngram_features():
     m = build_model({"name": "ng", "type": "feature_lr", "groups": ["ngram", "context"]})
     m.fit(r.drop(columns="target"), ~r.target.to_numpy(), [5])
     check_prefix_invariance(m, r, 5)
+
+
+def test_trigram_features_and_selection():
+    from hmm_agents.features import trigram_matrix, trigram_name
+    m = trigram_matrix([[0, 1, 2, 0, 1], [3, 3]], 4)  # prefix 0,1,2,0 -> trigrams 012, 120
+    assert m.shape == (2, 12 ** 3) and m[1].nnz == 0
+    assert m[0, 0 * 144 + 1 * 12 + 2] == 0.5 and m[0, 1 * 144 + 2 * 12 + 0] == 0.5
+    assert trigram_name(1 * 144 + 2 * 12 + 0).startswith("tri_")
+    clear_feature_cache()
+    r = _runs()
+    mod = build_model({"name": "tri", "type": "feature_lr",
+                       "groups": ["ngram", "trigram", "context"], "trigram_min_frac": 0.02})
+    mod.fit(r.drop(columns="target"), ~r.target.to_numpy(), [5, 10])
+    assert 0 < len(mod.tri_cols_[10]) < 12 ** 3
+    check_prefix_invariance(mod, r, 10)
+    assert len(mod.coefficients()) == sum(len(mod.columns(t)) for t in (5, 10))
+
+
+# ---- readiness additions (dev_docs/11) ---------------------------------------------
+
+def test_group_holdout_is_by_issue():
+    from hmm_agents.models import group_holdout
+    r = _runs()
+    fit, hold = group_holdout(r, 0.2, seed=0)
+    assert (fit ^ hold).all() and 0.1 < hold.mean() < 0.3
+    assert not set(r.instance_id[fit]) & set(r.instance_id[hold])
+    assert (group_holdout(r, 0.2, seed=0)[1] == hold).all()  # deterministic
+
+
+def test_model_save_load_roundtrip(tmp_path):
+    from hmm_agents.models import FailurePredictor
+    clear_feature_cache()
+    r = _runs()
+    m = build_model({"name": "beh", "type": "feature_lr", "groups": ["behavior", "context"]})
+    m.fit(r.drop(columns="target"), ~r.target.to_numpy(), [5])
+    m.save(tmp_path / "m.pkl")
+    pv = prefix_view(r[r.n_steps > 5], 5)
+    assert np.array_equal(FailurePredictor.load(tmp_path / "m.pkl").predict_proba(pv, 5),
+                          m.predict_proba(pv, 5))
+
+
+def test_stochastic_flag():
+    assert not build_model({"name": "b", "type": "feature_lr", "groups": ["behavior"]}).stochastic
+    assert build_model({"name": "h", "type": "feature_lr", "groups": ["hmm"]}).stochastic
+
+
+def test_expand_grid_and_limit():
+    from hmm_agents.runner import expand_grid
+    assert expand_grid(None) == [{}]
+    assert expand_grid({"C": [0.1, 1], "K": [4, 8]}) == [
+        {"C": 0.1, "K": 4}, {"C": 0.1, "K": 8}, {"C": 1, "K": 4}, {"C": 1, "K": 8}]
+    with pytest.raises(ValueError, match="20"):
+        expand_grid({"a": list(range(5)), "b": list(range(5))})
+
+
+def test_step_encoder():
+    from hmm_agents.encoding import D, STEP_FEATURE_NAMES, encode_prefixes, encode_run, pad_batch
+    assert D == len(STEP_FEATURE_NAMES) == 19
+    row = {"symbols": [0, 3, 3, 4], "no_match": [0, 0, 1, 0], "success_msg": [0, 0, 0, 1],
+           "test_passed": [0, 0, 0, 0], "commands": ["a", "b", "b", "a"],
+           "viewed_files": ["x", "", "x", "y"], "edited_files": ["", "x", "x", ""]}
+    x = encode_run(row)
+    col = {n: i for i, n in enumerate(STEP_FEATURE_NAMES)}
+    assert x.shape == (4, 19) and x[:, :12].sum(1).tolist() == [1, 1, 1, 1]
+    assert x[:, col["repeat_cmd"]].tolist() == [0, 0, 1, 1]
+    assert x[:, col["new_view"]].tolist() == [1, 0, 0, 1]
+    assert x[:, col["new_edit"]].tolist() == [0, 1, 0, 0]
+    assert np.allclose(encode_run(row, 2), x[:2])  # causal: prefix encoding = first rows
+    r = _runs(10)
+    seqs = encode_prefixes(prefix_view(r, 4))
+    assert all(np.allclose(s, encode_run(row_, 4)) for s, row_ in zip(seqs, r.to_dict("records")))
+    X, mask = pad_batch([x, x[:2]])
+    assert X.shape == (2, 4, 19) and mask.sum() == 6 and not X[1, 2:].any()

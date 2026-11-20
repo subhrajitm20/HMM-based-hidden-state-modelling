@@ -7,6 +7,7 @@ paths:
   processed: data/processed
   models: models
   results: results
+  logs: logs                 # val_runs.log / test_access.log (committed)
 
 data:
   repo_id: nebius/SWE-agent-trajectories
@@ -35,20 +36,14 @@ hmm:
 
 early:
   prefixes: [3, 5, 10, 15, 20, 30]
-  C: 1.0
-  class_weight: null       # null = calibrated probabilities. "balanced" (used up to
-                           # dev_docs/06) pushes p_fail toward 0.5 -> Brier worse than prior
-  normalize_within_model: true
+  # Classifier settings (C, class_weight, within-model z-scoring) live in each model's
+  # spec in configs/experiments/*.yaml (FeatureLR defaults: C=1, class_weight=null).
 
 eval:                      # shared evaluation harness (src/hmm_agents/evaluate.py)
   n_boot: 1000             # issue-level bootstrap resamples for 95% CIs
+  primary_t: 10            # primary endpoint (docs/PROTOCOL.md §5); also the tuning criterion
   fixed_min_steps: 31      # "fixed" cohort: runs with n_steps >= this (alive at every t <= 30)
   stop_fracs: [0.05, 0.1, 0.2, 0.3, 0.5]
-  paired:                  # [a, b] -> CI on metric(b) - metric(a), same resamples
-    - [behavior, hmm+behavior]
-    - [context_only, behavior]
-    - [hmm+behavior, hmm_hist+behavior]   # do trap-history features add over the old HMM features?
-    - [behavior, hmm_hist+behavior]       # ... and over behaviour alone?
 
 cv:                        # development by cross-validation inside train (docs/PROTOCOL.md §3)
   n_folds: 5
