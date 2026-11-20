@@ -7,12 +7,15 @@ Several feature sets are compared so we can tell whether the HMM adds anything.
 Outputs: results/early_prediction_<split>.csv, results/figures/auroc_vs_t_<split>.png
 """
 import argparse
+import datetime
+import getpass
+import subprocess
 
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, roc_auc_score
 
-from hmm_agents.config import load_config
+from hmm_agents.config import ROOT, load_config
 from hmm_agents.features import (BEHAVIOR_FEATURES, CONTEXT_FEATURES, build_prefix_table,
                                  hmm_feature_names, normalize_within_model)
 from hmm_agents.hmm import CategoricalHMM
@@ -21,8 +24,22 @@ from hmm_agents.viz import plot_auroc
 ap = argparse.ArgumentParser()
 ap.add_argument("--config", default=None)
 ap.add_argument("--eval-split", default="val", choices=["val", "test"],
-                help="use 'test' only once, for the final report")
+                help="use 'test' only once, for the final report (needs --final)")
+ap.add_argument("--final", action="store_true",
+                help="required with --eval-split test; every use is logged")
 args = ap.parse_args()
+if args.eval_split == "test":
+    if not args.final:
+        raise SystemExit("Refusing to score the test split without --final "
+                         "(hard rule 1 in CLAUDE.md). Use --eval-split val.")
+    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
+                            capture_output=True, text=True).stdout.strip() or "unknown"
+    log = ROOT / "logs" / "test_access.log"
+    log.parent.mkdir(exist_ok=True)
+    with open(log, "a", encoding="utf-8") as f:
+        f.write(f"{datetime.datetime.now().isoformat(timespec='seconds')}\t{getpass.getuser()}"
+                f"\tcommit={commit}\tconfig={args.config or 'default'}\n")
+    print(f"TEST SPLIT ACCESS logged to {log}")
 cfg = load_config(args.config)
 ec = cfg["early"]
 

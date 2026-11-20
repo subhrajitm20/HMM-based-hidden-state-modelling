@@ -1,13 +1,13 @@
-"""Step 2: parse trajectories into discrete step sequences and assign splits.
+"""Step 2: parse trajectories into discrete step sequences and look up frozen splits.
 
 Output: data/processed/runs.parquet (one row per run, step-level list columns)
 """
 import argparse
 
-from hmm_agents.config import load_config
+from hmm_agents.config import ROOT, load_config
 from hmm_agents.data import N_SHARDS, build_runs_table, stratified_subsample
 from hmm_agents.parsing import SYMBOLS
-from hmm_agents.splits import make_splits
+from hmm_agents.splits import assign_splits, load_split_table, split_fractions
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--config", default=None)
@@ -23,7 +23,15 @@ if not raw:
 
 df = build_runs_table(raw, min_steps=cfg["data"]["min_steps"])
 df = stratified_subsample(df, cfg["data"]["max_runs"], cfg["seed"])
-df["split"] = make_splits(df, **cfg["split"], seed=cfg["seed"]).values
+sc = cfg["split"]
+split_file = ROOT / sc["file"]
+if not split_file.exists():
+    raise SystemExit(f"{split_file} missing. Run scripts/00_make_splits.py once (it is committed).")
+fractions = split_fractions(sc["test"], sc["val"], sc["hmm_frac_of_train"])
+split, n_fallback = assign_splits(df["instance_id"], load_split_table(split_file), fractions)
+df["split"] = split.values
+if n_fallback:
+    print(f"WARNING: {n_fallback} issues not in {split_file.name}; hash-assigned (stable).")
 
 out = cfg["paths"]["processed"] / "runs.parquet"
 df.to_parquet(out, index=False)

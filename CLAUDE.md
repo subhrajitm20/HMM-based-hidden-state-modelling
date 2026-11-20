@@ -19,15 +19,17 @@ models be swapped while evaluation stays identical.
   runs per issue, median 17 steps.
 - Acting models: **only** `swe-agent-llama-70b` (93%), `-8b`, `-405b`. A
   held-out-acting-model evaluation is therefore impossible.
-- Current splits (issue-grouped, stratified by solve rate): hmm_train 27,016 / clf_train
-  28,326 / val 12,001 / test 12,586 runs (val and test have 538 issues each).
+- Splits are **frozen** in the committed `configs/splits.csv` (issue-grouped, stratified by
+  solve rate, built once from raw metadata of all 12 shards): hmm_train 1,257 / clf_train
+  1,256 / val 539 / test 539 issues. About 74% of val/test issues come from a repository
+  that also appears in training (see `dev_docs/04_frozen_splits.md`).
 - `exit_status` leaks the outcome. **Never use it as a feature**; it may be used only as a
   weak label for failure *type*.
 
 ## Hard rules (don't break these)
 
 1. **Don't touch `test`** until the final report run (`05_early_prediction.py
-   --eval-split test`). Make every decision on `val`, or on CV within the training splits.
+   --eval-split test --final`). Make every decision on `val`, or on CV within the training splits.
 2. Prediction features at prefix *t* use **only steps 1..t** and **forward filtering**.
    Viterbi and smoothing are for interpretation only.
 3. At prefix *t*, score only runs with `n_steps > t`.
@@ -35,7 +37,11 @@ models be swapped while evaluation stays identical.
    instead.
 5. **Every parser rule change needs a test** in `tests/test_parsing.py`. Explain any
    change to symbols or features in a `dev_docs/` entry.
-6. Splits are by `instance_id`. No issue may appear in two splits.
+6. Splits are by `instance_id` and **frozen** in `configs/splits.csv`. Never regenerate it
+   (`00_make_splits.py --force`) without a dev_docs entry: it invalidates every saved
+   model and result. Scoring `test` needs `--final` and is logged to `logs/test_access.log`.
+7. Never use the repository name as a *feature* (the parser may use it to recognise the
+   repo's own CLI as `test`; that is parsing, not a feature).
 
 ## Repo layout
 
@@ -44,20 +50,23 @@ configs/default.yaml        every setting (shards: null = all 12; K grid; prefix
 src/hmm_agents/
   parsing.py                trajectory -> Step(action, error, command, files, flags) -> 12 symbols
   data.py                   download shards; build runs table (one row per run, per-step lists)
-  splits.py                 make_splits (recomputed on every preprocess; NOT frozen yet)
+  splits.py                 frozen split table: build (00), lookup + hash fallback (02)
   hmm.py                    CategoricalHMM from scratch (Baum-Welch, filter, smooth, viterbi, BIC)
   features.py               prefix behaviour features, HMM features, z-scoring within model
   viz.py                    figures
+scripts/00_make_splits.py   run ONCE: writes configs/splits.csv (refuses to overwrite)
 scripts/01..05_*.py         download -> preprocess -> train HMM -> interpret -> early prediction
+configs/splits.csv          committed frozen issue -> split table
+logs/test_access.log        committed record of every test-split evaluation
 scripts/validate_parser.py  writes docs/parser_validation.md (20-run sheet to check by hand)
 scripts/experiments/        one-off experiments (expNN_*.py), output to results/experiments/
 tests/                      pytest; HMM checked against brute force and hmmlearn; parser cases
-dev_docs/                   numbered design log (00 intro, 01 initial setup, 02 parser revamp, …)
+dev_docs/                   numbered design log (00 intro, 01 setup, 02 parser, 03 first run, 04 frozen splits, 05 baseline, …)
 data/ models/ results/      generated, git-ignored
 ```
 
 Run things with `.venv/bin/python` (Python 3.14 venv, package installed with `pip install -e .`).
-`pytest` runs 71 tests in about 4 s. `02_preprocess.py` on all shards takes about 2 min.
+`pytest` runs 76 tests in about 4 s. `02_preprocess.py` on all shards takes about 2 min.
 
 ## Vocabulary
 
@@ -69,37 +78,50 @@ Per-step flags in `runs.parquet`: `no_match` (empty search, still counted as an 
 `any_test_passed` feature = `test_passed OR success_msg`.
 Rationale and examples: `dev_docs/02_parser_revamp.md`.
 
-## Status (2026-11-18)
+## Status (2026-11-19)
 
 Done:
 - Initial pipeline (01–05), HMM verified by tests. (`dev_docs/01_init_setup.md`)
 - Parser audited across the dataset and by hand (145/150 steps correct), with fixes:
   chained commands, repo CLI = test, full-path tools, timeouts and bash errors = err, new
   `idle` action, `no_match`/`success_msg` flags. (`dev_docs/02_parser_revamp.md`)
+- Splits frozen in `configs/splits.csv`, test locked behind `--final`, stable `run_id`
+  (`dev_docs/04_frozen_splits.md`).
 - Switched to all 12 shards. `data/processed/runs.parquet` was rebuilt with the final parser.
 - exp01 settled two parser decisions (empty search = error; "passed" = suite OR success
   message). Neither affects prediction.
 
-Not done / stale:
-- `models/` and `results/` were deleted. Steps 03–05 have **not** been re-run on the new
-  data and parser. `results/experiments/exp01_*` is current.
+- First full run of 03–05 (`dev_docs/03_first_full_run.md`, old splits, superseded).
+- **Reference baseline on frozen splits** (`dev_docs/05_frozen_baseline.md`):
+  - K=8 (top of grid). EM found a worse optimum than the 03 run (val LL −1.194 vs
+    −1.121), so **HMM fits are unstable with n_init=3**.
+  - Failure traps **reproduced across both fits**: broken-edit loop (6% success if
+    entered), lost searching (4%), can't run (8%), plus a new **idle** trap (3%, 0.5% of
+    runs). Median entry at step 5–11; 57–69% end in `exit_context`.
+  - Val AUROC: behaviour 0.59→0.71 (t=3→30), HMM 0.59→0.67, hmm+behaviour −0.001…+0.014
+    over behaviour (no CIs yet).
+
+Not done / caveats:
+- State ids differ between fits; match states by their emissions, not their numbers.
+  State ids (S0–S7) are specific to `models/hmm_best.npz` and change whenever the HMM is
+  refit.
 - The 2-shard results in `01_init_setup.md` are historical only.
 - `docs/parser_validation.md` has been regenerated, but teammates haven't marked it yet.
 
 ## Next steps (in order)
 
-1. **Freeze splits.** Assign issue → split once from metadata only (`instance_id`,
-   `target`; no trajectory parsing needed). Save to a committed `data/splits.csv` (or
-   `configs/splits.csv`), and make preprocess look splits up there instead of recomputing.
-   Make the test split require an explicit `--final` flag.
+1. ~~Freeze splits~~ and re-run the baseline (done, `dev_docs/04`, `05`).
 2. **Evaluation harness** (`src/hmm_agents/evaluate.py`). Input: predictions
    `(run_id, t, p_fail)`. Output:
    - AUROC and AUPRC (also with success as the positive class) per t, with **issue-level
-     bootstrap CIs**;
+     bootstrap CIs**, plus a **paired** bootstrap for differences between two methods;
    - a compute-saved vs. successes-lost curve;
    - calibration (Brier);
    - two cohorts: all runs still going at t, and a fixed cohort (n_steps > 30);
-   - a "still running at t" / length baseline.
+   - a "still running at t" / length baseline;
+   - a **seen-repo vs unseen-repo** breakdown on val (140 of 539 val issues come from
+     repositories absent from training) to measure repository leakage.
+   Join predictions on `run_id`, which is now stable across rebuilds.
    Each experiment writes `results/<exp>/{config.yaml, predictions.parquet, metrics.csv}`.
    Add a `compare.py`.
 3. **Model interface + registry.** `FailurePredictor` with `fit(train_runs, y)`,
@@ -108,18 +130,31 @@ Not done / stale:
    length/"still running" baseline. **The baseline to beat is BehaviorLogReg**, not the HMM.
 4. **Speed.** `features.behavior_features` loops with `iterrows`. Vectorize it, or compute
    every prefix length in one pass, before running on 80k runs × many t.
-5. **Revisit the HMM.** Extend the K grid (val log-likelihood was still rising at K=8);
-   check state stability across seeds; consider richer HMM features (dwell time, number of
-   switches, success-vs-failure HMM contrast).
+5. **Revisit the HMM.** Raise `n_init` (the K=8 fit is unstable, see dev_docs/05) and
+   report val-LL spread across restarts; match states across seeds. Extend the K grid (val log-likelihood and BIC still improving at
+   K=8); check state stability across seeds. Try **trap-based causal features**: has the
+   run entered trap k by step t, steps spent in trap k so far, current dwell time (all
+   from filtered posteriors). Also consider a success-vs-failure HMM contrast.
 6. **Explanation evaluation.** Hand-label failure reasons for about 50 failed runs. Check
    how states/explanations line up with the labels and with `exit_status`, and use the
    `no_match` and idle signals.
-7. Final: one run on `test`.
+7. **Stronger models** (after the harness), each a `FailurePredictor`:
+   - LightGBM on behaviour + HMM features, with SHAP (fastest way to beat BehaviorLogReg);
+   - HMM upgrades: multi-feature emissions, HSMM / sticky HDP-HMM, class-conditional HMMs,
+     SLDS (the interpretable state-space model);
+   - discrete-time hazard model (natural for "fail by step t");
+   - hybrids that keep the HMM's discrete states but learn with a network: a neural
+     HMM (GRU-parameterised transitions/emissions, still K nameable states), or a GRU
+     predictor with HMM-state explanations / a discrete-bottleneck GRU;
+   - GRU (or Mamba) as the black-box accuracy ceiling.
+8. Final: one run on `test` (`05_early_prediction.py --eval-split test --final`).
 
 ## Gotchas
 
 - `pkill -f <pattern>` from a Bash tool call can kill the calling shell itself (its
   command line contains the pattern). Stop background tasks another way.
-- Changing `data.shards` reshuffles splits until step 1 above is done.
+- Splits no longer depend on `data.shards`, parser rules or `min_steps`. Issues missing
+  from `configs/splits.csv` get a deterministic hash split (02 prints a warning).
+- `run_id` = shard × 100,000 + row index in the raw shard (stable across rebuilds).
 - The HMM symbol count comes from `len(SYMBOLS)`. Models saved with 10 symbols cannot be
   loaded against the current 12-symbol data.

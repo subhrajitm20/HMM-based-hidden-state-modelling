@@ -25,18 +25,30 @@ def download_shards(repo_id: str, out_dir: Path, shards: list[int] | None) -> li
     return paths
 
 
+def shard_index(path: Path) -> int:
+    """`train-00003-of-00012.parquet` -> 3."""
+    return int(Path(path).name.split("-")[1])
+
+
 def build_runs_table(raw_files: list[Path], min_steps: int = 2) -> pd.DataFrame:
-    """One row per agent run with step-level lists (symbols, actions, ...)."""
+    """One row per agent run with step-level lists (symbols, actions, ...).
+
+    run_id = shard * 100_000 + row index within the raw shard, so it identifies the
+    same run across rebuilds, parser changes and shard selections (needed to join
+    saved predictions)."""
     rows = []
     for f in raw_files:
         pf = pq.ParquetFile(f)
+        row_idx = shard_index(f) * 100_000
         for batch in tqdm(pf.iter_batches(batch_size=500, columns=RAW_COLUMNS),
                           total=int(np.ceil(pf.metadata.num_rows / 500)), desc=f.name):
             for r in batch.to_pylist():
+                run_id, row_idx = row_idx, row_idx + 1
                 steps, issue = parse_trajectory(r["trajectory"] or [], r["instance_id"])
                 if len(steps) < min_steps:
                     continue
                 rows.append({
+                    "run_id": run_id,
                     "instance_id": r["instance_id"],
                     "model_name": r["model_name"],
                     "target": bool(r["target"]),
@@ -53,9 +65,7 @@ def build_runs_table(raw_files: list[Path], min_steps: int = 2) -> pd.DataFrame:
                     "no_match": [s.no_match for s in steps],
                     "success_msg": [s.success_msg for s in steps],
                 })
-    df = pd.DataFrame(rows)
-    df.insert(0, "run_id", np.arange(len(df)))
-    return df
+    return pd.DataFrame(rows)
 
 
 def stratified_subsample(df: pd.DataFrame, max_runs: int | None, seed: int) -> pd.DataFrame:

@@ -18,7 +18,7 @@ python -m venv .venv
 # macOS/Linux:           source .venv/bin/activate
 pip install -r requirements.txt
 pip install -e .          # makes `import hmm_agents` work everywhere
-pytest                    # 71 tests, a few seconds
+pytest                    # 76 tests, a few seconds
 ```
 
 ## Run the pipeline
@@ -27,11 +27,11 @@ Every script reads `configs/default.yaml` (override with `--config configs/<your
 
 ```bash
 python scripts/01_download.py              # shards listed in config (default: all 12, ~1.1 GB)
-python scripts/02_preprocess.py            # parse -> data/processed/runs.parquet + splits
+python scripts/02_preprocess.py            # parse -> data/processed/runs.parquet (+ frozen splits)
 python scripts/03_train_hmm.py             # Baum-Welch for each K, pick K on validation
 python scripts/04_interpret.py             # Viterbi, state occupancy, transition diffs
 python scripts/05_early_prediction.py      # prefix features -> logistic regression (val)
-python scripts/05_early_prediction.py --eval-split test   # ONLY for the final report
+python scripts/05_early_prediction.py --eval-split test --final   # ONLY for the final report (logged)
 python scripts/validate_parser.py --n 20   # sheet for the manual parser check
 ```
 
@@ -46,7 +46,7 @@ configs/default.yaml        all knobs (shards, split fractions, K grid, prefixes
 src/hmm_agents/
   parsing.py                trajectory -> steps -> 12 symbols (action x {ok, err})   <- validate by hand
   data.py                   download shards, build per-run table
-  splits.py                 instance-grouped, outcome-stratified splits
+  splits.py                 frozen issue-grouped splits (configs/splits.csv) + hash fallback
   hmm.py                    from-scratch categorical HMM (scaled forward/backward, Baum-Welch,
                             Viterbi, filtering, BIC), batched over padded sequences
   features.py               prefix behavior features, HMM filtered features, per-model z-scoring
@@ -64,7 +64,8 @@ data/ models/ results/      generated, git-ignored
 All runs of one GitHub issue (`instance_id`) stay in one split. Instances are
 stratified by solve rate. `hmm_train` fits the HMM, `clf_train` fits the
 classifier, `val` is for every modelling decision, and `test` is used once at
-the end.
+the end. The assignment is **frozen** in the committed `configs/splits.csv`
+(built once by `scripts/00_make_splits.py`; see `dev_docs/04_frozen_splits.md`).
 
 ## Rules that keep the results honest
 

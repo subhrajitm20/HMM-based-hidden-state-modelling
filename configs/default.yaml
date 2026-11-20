@@ -15,6 +15,9 @@ data:
   min_steps: 2          # drop runs with fewer parsed steps
 
 split:
+  file: configs/splits.csv   # FROZEN issue -> split table (scripts/00_make_splits.py, committed)
+  # The fractions below are used only to build that table and for the hash fallback
+  # of issues missing from it. Changing them does NOT reshuffle existing issues.
   test: 0.15
   val: 0.15
   hmm_frac_of_train: 0.5   # rest of train goes to clf_train
