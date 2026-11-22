@@ -2,7 +2,8 @@
 import pandas as pd
 import pytest
 
-from hmm_agents.parsing import classify_action, extract_command, is_error, parse_trajectory
+from hmm_agents.parsing import (classify_action, extract_command, is_error, parse_trajectory,
+                                repo_from_instance)
 from hmm_agents.splits import make_splits
 
 
@@ -70,3 +71,88 @@ def test_splits_keep_instances_together():
     df["split"] = make_splits(df, test=0.15, val=0.15, hmm_frac_of_train=0.5, seed=0).values
     assert df.groupby("instance_id")["split"].nunique().max() == 1
     assert set(df.split) == {"hmm_train", "clf_train", "val", "test"}
+
+
+# ---- manual validation round 1 (docs/parser_validation_round1.md) ------------------
+def test_repo_from_instance():
+    assert repo_from_instance("hugovk__pypistats-41") == "pypistats"
+    assert repo_from_instance("iterative__dvc-8425") == "dvc"
+    assert repo_from_instance("pydantic__pydantic-4399") == "pydantic"
+    assert repo_from_instance(None) is None
+
+
+@pytest.mark.parametrize("cmd,instance,action", [
+    # running the repository's own program is running code (pypistats run, steps 0 and 3)
+    ("pypistats python_minor pylast -m 2018-12", "hugovk__pypistats-41", "test"),
+    ("lexicon memset create example.com TXT --name x", "AnalogJ__lexicon-336", "test"),
+    ("dvc exp show", "iterative__dvc-8425", "test"),
+    ("pypistats python_minor pylast", None, "other"),            # repo unknown -> no guess
+    ("search_engine foo", "iterative__dvc-8425", "other"),       # unknown tool stays other
+    # chained commands take their most active part (pymdown run, steps 0 and 1)
+    ("cd docs && mkdir includes", None, "edit"),
+    ("mkdir docs && mkdir docs/includes", None, "edit"),
+    ("cd /repo && python reproduce.py", None, "test"),
+    ("pip install flake8 && flake8 test.py", None, "test"),
+    ("grep -rn foo src | head -20", None, "inspect"),
+    ('search_dir "a|b" src', None, "inspect"),                  # quoted | is not a pipe
+    ('python -c "import x; print(x)"', None, "test"),           # quoted ; is not a chain
+    ("cat setup.py 2>/dev/null", None, "inspect"),              # not a write redirect
+    ("echo 'x = 1' >> a.py", None, "edit"),
+    ("echo hello", None, "other"),
+    # document converters print a rendered file (pymdown run, steps 6, 7, 13, 14)
+    ("markdown parent-file.md", None, "test"),
+    ("pandoc parent-file.md", None, "test"),
+    ("chrome parent-file.md", None, "inspect"),
+])
+def test_classify_action_round1(cmd, instance, action):
+    assert classify_action(cmd, repo_from_instance(instance)) == action
+
+
+@pytest.mark.parametrize("action,obs,err", [
+    # a killed command failed (beniget run, step 5)
+    ("edit", "EXECUTION TIMED OUT\n(Open file: /beniget/test.py)", True),
+    ("test", "EXECUTION TIMED OUT", True),
+    ("inspect", "EXECUTION TIMED OUT", True),
+    ("submit", "EXECUTION TIMED OUT", False),
+    # pymdown run, step 0
+    ("edit", "mkdir: cannot create directory 'docs': File exists\n(Open file: n/a)", True),
+    # decision: a script that runs to completion and prints its own message is ok
+    # (dvc run, step 4: the agent's script printed "Branch not found: ...")
+    ("test", "Branch not found: readme/known-limitations\n\n(Open file: /dvc/reproduce_bug.py)", False),
+    ("test", "/bin/bash: line 282: markdown: command not found", True),
+])
+def test_is_error_round1(action, obs, err):
+    assert is_error(action, obs) == err
+
+
+@pytest.mark.parametrize("action,obs,cmd,err", [
+    # found by the before/after check of round 1
+    ("other", "/bin/bash: line 1: unexpected EOF while looking for matching `\"'", "echo '{", True),
+    ("edit", "/bin/bash: line 3: syntax error near unexpected token `('", "echo x > a.py", True),
+    ("test", "ERROR: Experiment 'exp1' does not exist in 'origin'", "dvc exp pull origin exp1", True),
+    ("test", "Successfully uninstalled x\nERROR: pip's dependency resolver does not currently "
+             "take into account all the packages\nSuccessfully installed y", "pip install y", False),
+    ("test", "usage: cfn [-h] [--version] {init,validate,submit}", "./reproduce.sh", True),
+    ("test", "usage: dvc experiments run [-h] [-q | -v] [-f]", "dvc exp run --help", False),
+    ("test", "Usage: planet data [OPTIONS] COMMAND [ARGS]...", "planet data --help", False),
+    ("other", "Usage: foo [OPTIONS]", "foo help", False),
+    # colour codes must not hide an error (dvc exp run -n ...)
+    ("test", "\x1b[31mERROR\x1b[39m: Invalid exp name readme/known-limitations", "dvc exp run -n x", True),
+    # help was asked for, but the output also reports a real problem
+    ("other", "Usage: curl [options...] <url>\nInvalid category provided", "curl --help http://x", True),
+])
+def test_is_error_shell_usage_and_caps(action, obs, cmd, err):
+    assert is_error(action, obs, cmd) == err
+
+
+def test_parse_trajectory_uses_instance_id_for_repo_cli():
+    traj = [
+        {"role": "user", "text": "ISSUE:\nwrong month\nINSTRUCTIONS:\n"},
+        {"role": "ai", "text": "```\npypistats python_minor pylast -m 2018-12\n```"},
+        {"role": "user", "text": "Traceback (most recent call last):\n  File \"x\"\nValueError: day"},
+        {"role": "ai", "text": "```\nsubmit\n```"},
+    ]
+    steps, _ = parse_trajectory(traj, "hugovk__pypistats-41")
+    assert (steps[0].action, steps[0].error) == ("test", True)
+    steps, _ = parse_trajectory(traj)                     # without the id: unknown tool
+    assert steps[0].action == "other"

@@ -33,7 +33,7 @@ def build_runs_table(raw_files: list[Path], min_steps: int = 2) -> pd.DataFrame:
         for batch in tqdm(pf.iter_batches(batch_size=500, columns=RAW_COLUMNS),
                           total=int(np.ceil(pf.metadata.num_rows / 500)), desc=f.name):
             for r in batch.to_pylist():
-                steps, issue = parse_trajectory(r["trajectory"] or [])
+                steps, issue = parse_trajectory(r["trajectory"] or [], r["instance_id"])
                 if len(steps) < min_steps:
                     continue
                 rows.append({
