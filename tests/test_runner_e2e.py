@@ -118,5 +118,9 @@ def test_runner_end_to_end(tmp_path, monkeypatch):
 
     # --- rescoring reproduces the metrics
     before = pd.read_csv(cv / "metrics.csv")
+    paired_before = pd.read_csv(cv / "paired.csv")
+    assert len(paired_before) and paired_before["b"].str.contains("@s").any()
     rescore(copy.deepcopy(EXP), cfg, "cv", n_boot=20)
     pd.testing.assert_frame_equal(before, pd.read_csv(cv / "metrics.csv"))
+    # multi-seed pairs must survive rescoring (they are stored as name@s<seed>)
+    pd.testing.assert_frame_equal(paired_before, pd.read_csv(cv / "paired.csv"))

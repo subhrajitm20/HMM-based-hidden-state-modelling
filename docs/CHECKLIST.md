@@ -41,10 +41,14 @@ limitations audit of 2026-11-19.
 - [x] **7b. Diagnostics (CV): HMM vs n-gram** (`dev_docs/12`). The n-gram edge was the
       data budget; at equal data the HMM ties at t ≤ 20 and wins at t = 5, 30; the HMM
       subsumes n-grams; trigrams don't help
-- [ ] **7c. Give the HMM model the full data budget.** First `hmm.fit_on: all` (HMM and LR
-      on all train runs; the HMM is unsupervised, so no label leakage) vs the current
-      50/50 split, in CV. Cross-fitting (needs state alignment by emissions) only if
-      that shows optimism
+- [x] **7c. Give the HMM model the full data budget** (`dev_docs/14` §1): `all` ≥ split
+      (+0.005 at t=10, +0.015 at t=20), no in-sample harm, ties n-grams; `all` is the new
+      HMM reference. Cross-fitting not needed for unsupervised features
+- [~] **7d. Representation vs model rule**: declined by the user (2026-11-20); caveat kept
+      in `docs/PROGRESS.md` Q5
+- [x] **7e. Within-issue AUROC** (`dev_docs/13`). Done: `auroc_wi` + issue-difficulty
+      oracle in the harness. At t=10 all models ≈ 0.59 within issue, and the HMM's pooled
+      gain over behaviour is issue-level. Saved results re-scored (2026-11-20)
 - [x] Harness fix: within-fold AUROC and trade-off for CV predictions (`dev_docs/10`)
 
 ## Phase 1.5: readiness for new model families (SLDS, Kalman/EKF, deep learning)
@@ -91,14 +95,31 @@ side. Done items are documented in `dev_docs/11`; legacy `05` and its helpers ar
 - [ ] **14. Human labels**: hand-label failure reasons for about 50 failed val runs;
       measure agreement with the traps *(D9)*
 
-## Phase 4: other models (each one is a `FailurePredictor`)
+## Phase 4: model comparison (the course project's main result)
 
-- [ ] **15.** LightGBM on the same features, plus SHAP
+Plan (2026-11-20): **compare a range of models under one protocol and showcase the
+findings.** Each model is a `FailurePredictor`, run through `run_experiment.py` in CV
+(3 seeds if stochastic), and reported with pooled **and** within-issue AUROC, paired CIs
+against `ngram+behavior` and `hmm_hist+behavior`, the stopping trade-off, and what it
+explains. Non-deep-learning models first.
+
+- [ ] **15.** Gradient-boosted trees on the same features (sklearn
+      `HistGradientBoostingClassifier`; LightGBM/SHAP optional, R6). Is the LR's
+      linearity the bottleneck?
+- [ ] **15b.** Class-conditional Markov chains (log-likelihood ratio of fail vs success
+      transition tables): the control for 16, i.e. do hidden states beat plain
+      transitions?
 - [ ] **16.** HMM with shared emissions and class-specific transitions (interpretable
       success-vs-failure contrast; *not* two separate HMMs, see `docs/PROGRESS.md`)
-- [ ] **17.** Discrete-time hazard model
+- [ ] **17.** Discrete-time hazard model (one model across all t, t as input)
+- [ ] **17b.** HMM with richer emissions (symbol + step flags): removes the HMM's
+      information handicap (`docs/PROGRESS.md` Q5)
 - [ ] **18.** HSMM / sticky HDP-HMM (explicit dwell times, K learned from the data)
+- [ ] **18b.** Linear dynamical system / Kalman filter on the step encoder (course
+      material; expected weaker on categorical data, `dev_docs/11` §4). Optional: SLDS
 - [ ] **19.** GRU (black-box accuracy ceiling); neural HMM (hybrid)
+- [ ] **19b.** Write-up of the comparison: one table (pooled, within-issue, trade-off,
+      interpretability) plus figures
 
 ## Final
 

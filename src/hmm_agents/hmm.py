@@ -131,8 +131,12 @@ class CategoricalHMM:
         rng = np.random.default_rng(self.random_state)
         best = (-np.inf, None, None)
         self.restart_ll_, self.restart_iters_ = [], []
+        init = getattr(self, "init_params", None)  # optional (pi, A, B) for restart 0
         for restart in range(self.n_init):
-            self.set_params(*self._random_params(rng))
+            if restart == 0 and init is not None:
+                self.set_params(*init)
+            else:
+                self.set_params(*self._random_params(rng))
             history: list[float] = []
             for it in range(self.n_iter):
                 K, M = self.n_states, self.n_symbols
@@ -141,10 +145,7 @@ class CategoricalHMM:
                     s, t_, e, l = self._e_step(X_all[sl], mask_all[sl])
                     s_acc += s; t_acc += t_; e_acc += e; ll += l
                 history.append(ll / n_obs)
-                pc = self.pseudocount
-                self.startprob_ = (s_acc + pc) / (s_acc + pc).sum()
-                self.transmat_ = (t_acc + pc) / (t_acc + pc).sum(1, keepdims=True)
-                self.emissionprob_ = (e_acc + pc) / (e_acc + pc).sum(1, keepdims=True)
+                self._m_step(s_acc, t_acc, e_acc)
                 if self.verbose:
                     print(f"  restart {restart} iter {it:3d}  mean loglik/step {history[-1]:.5f}")
                 if it > 0 and abs(history[-1] - history[-2]) < self.tol * abs(history[-2]):
@@ -157,6 +158,13 @@ class CategoricalHMM:
         self.set_params(*best[1])
         self.history_ = best[2]
         return self
+
+    def _m_step(self, s_acc: np.ndarray, t_acc: np.ndarray, e_acc: np.ndarray) -> None:
+        """Dirichlet-smoothed M-step. Subclasses with tied or masked parameters override."""
+        pc = self.pseudocount
+        self.startprob_ = (s_acc + pc) / (s_acc + pc).sum()
+        self.transmat_ = (t_acc + pc) / (t_acc + pc).sum(1, keepdims=True)
+        self.emissionprob_ = (e_acc + pc) / (e_acc + pc).sum(1, keepdims=True)
 
     # ------------------------------------------------------------ inference
     def _check(self):
@@ -250,4 +258,120 @@ class CategoricalHMM:
         if "restart_ll" in d:  # absent in models saved before 2026-11-19
             m.restart_ll_ = d["restart_ll"].tolist()
             m.restart_iters_ = d["restart_iters"].tolist()
+        return m
+
+
+# ---------------------------------------------------------------------------
+# Explicit-duration HMM via phase-type (Coxian) state expansion (checklist 18)
+# ---------------------------------------------------------------------------
+
+class PhaseHMM(CategoricalHMM):
+    """Hidden semi-Markov model approximated by expanding each of K "macro" states into
+    P phases that share one emission distribution (Coxian phase-type durations).
+
+    Inside macro state k, phase i may stay (self-loop), move to phase i+1, or leave to
+    phase 0 of another macro state j != k. Runs start in phase 0. A plain HMM forces a
+    geometric (memoryless) time-in-state; with P phases the dwell-time distribution can
+    have a mode and a hazard of leaving that changes with time spent, e.g. "the longer
+    it has been stuck, the less likely it escapes". P = 1 is exactly a CategoricalHMM.
+
+    n_states (= K * P) is the expanded size used by the recursions; n_macro = K.
+    `filter_macro` sums the phases, giving P(macro state | x_1..t).
+    """
+
+    def __init__(self, n_macro: int, n_phases: int, n_symbols: int, **kw):
+        super().__init__(n_states=n_macro * n_phases, n_symbols=n_symbols, **kw)
+        self.n_macro, self.n_phases = n_macro, n_phases
+        K, P = n_macro, n_phases
+        idx = lambda k, i: k * P + i  # noqa: E731
+        mask = np.zeros((K * P, K * P), bool)
+        for k in range(K):
+            for i in range(P):
+                mask[idx(k, i), idx(k, i)] = True
+                if i + 1 < P:
+                    mask[idx(k, i), idx(k, i + 1)] = True
+                for j in range(K):
+                    if j != k:
+                        mask[idx(k, i), idx(j, 0)] = True
+        self.trans_mask_ = mask
+        self.start_mask_ = np.array([i == 0 for k in range(K) for i in range(P)])
+        self.macro_of_ = np.repeat(np.arange(K), P)
+
+    def _random_params(self, rng):
+        K, P, M = self.n_macro, self.n_phases, self.n_symbols
+        pi = np.where(self.start_mask_, rng.dirichlet(np.ones(K * P)), 0.0)
+        A = (rng.dirichlet(np.ones(K * P), size=K * P) + 2.0 * np.eye(K * P)) * self.trans_mask_
+        B = np.repeat(rng.dirichlet(np.ones(M), size=K), P, axis=0)
+        return pi / pi.sum(), A / A.sum(1, keepdims=True), B
+
+    def _m_step(self, s_acc, t_acc, e_acc):
+        pc = self.pseudocount
+        s = np.where(self.start_mask_, s_acc + pc, 0.0)
+        t = np.where(self.trans_mask_, t_acc + pc, 0.0)
+        e = np.zeros((self.n_macro, self.n_symbols))
+        np.add.at(e, self.macro_of_, e_acc)                     # tie emissions across phases
+        e = (e + pc) / (e + pc).sum(1, keepdims=True)
+        self.startprob_ = s / s.sum()
+        self.transmat_ = t / t.sum(1, keepdims=True)
+        self.emissionprob_ = e[self.macro_of_]
+
+    @classmethod
+    def params_from_hmm(cls, base: CategoricalHMM, n_phases: int):
+        """(pi, A, B) that start the phase model at a fitted plain HMM: phase 0 inherits
+        the start probabilities, every phase keeps the base self-loop a_kk, and the rest
+        of the mass is split between moving to the next phase and leaving (in the base
+        HMM's proportions). The last phase can only stay or leave."""
+        K, P = base.n_states, n_phases
+        a = base.transmat_
+        pi = np.zeros(K * P)
+        A = np.zeros((K * P, K * P))
+        for k in range(K):
+            pi[k * P] = base.startprob_[k]
+            for i in range(P):
+                r = k * P + i
+                A[r, r] = a[k, k]
+                share = 0.5 if i + 1 < P else 1.0
+                if i + 1 < P:
+                    A[r, r + 1] = (1 - a[k, k]) * 0.5
+                for j in range(K):
+                    if j != k:
+                        A[r, j * P] = a[k, j] * share
+        return pi, A / A.sum(1, keepdims=True), np.repeat(base.emissionprob_, P, axis=0)
+
+    def filter_macro(self, sequences):
+        G = np.eye(self.n_macro)[self.macro_of_]               # (K*P, K)
+        return [f @ G for f in self.filter(sequences)]
+
+    def dwell_pmf(self, max_d: int = 60) -> np.ndarray:
+        """(K, max_d) P(time in macro state k = d | entered k) under the fitted chain."""
+        K, P, A = self.n_macro, self.n_phases, self.transmat_
+        out = np.zeros((K, max_d))
+        for k in range(K):
+            sl = slice(k * P, (k + 1) * P)
+            Q = A[sl, sl]                                      # stay-in-k sub-matrix
+            exit_ = 1.0 - Q.sum(1)
+            v = np.eye(P)[0]
+            for d in range(max_d):
+                out[k, d] = v @ exit_
+                v = v @ Q
+        return out
+
+    def n_free_params(self) -> int:
+        return int(self.start_mask_.sum() - 1 + (self.trans_mask_.sum() - self.n_states)
+                   + self.n_macro * (self.n_symbols - 1))
+
+    def save(self, path):
+        self._check()
+        np.savez(path, startprob=self.startprob_, transmat=self.transmat_,
+                 emissionprob=self.emissionprob_, history=np.array(self.history_),
+                 restart_ll=np.array(self.restart_ll_), restart_iters=np.array(self.restart_iters_),
+                 n_macro=self.n_macro, n_phases=self.n_phases)
+
+    @classmethod
+    def load(cls, path):
+        d = np.load(path)
+        m = cls(int(d["n_macro"]), int(d["n_phases"]), d["emissionprob"].shape[1])
+        m.set_params(d["startprob"], d["transmat"], d["emissionprob"])
+        m.history_ = d["history"].tolist()
+        m.restart_ll_, m.restart_iters_ = d["restart_ll"].tolist(), d["restart_iters"].tolist()
         return m

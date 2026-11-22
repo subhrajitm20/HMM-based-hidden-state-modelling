@@ -61,6 +61,31 @@ def test_feature_lr_with_hmm(tmp_path, monkeypatch):
     assert list((tmp_path / "models" / "cache").glob("hmm_*.npz"))  # cached for reuse
 
 
+def test_feature_lr_hmm_data_all(tmp_path, monkeypatch):
+    """hmm_data='all': HMM and LR both use every train run (checklist 7c)."""
+    clear_feature_cache()
+    import hmm_agents.models.feature_lr as fl
+    monkeypatch.setattr(fl, "ROOT", tmp_path)
+    r = _runs(200)
+    seen, lr_rows = [], []
+    real_hmm, real_pv = fl.fit_or_load_hmm, fl.prefix_view
+    monkeypatch.setattr(fl, "fit_or_load_hmm",
+                        lambda runs, *a, **k: seen.append(len(runs)) or real_hmm(runs, *a, **k))
+    monkeypatch.setattr(fl, "prefix_view",
+                        lambda runs, t: lr_rows.append(len(runs)) or real_pv(runs, t))
+    hmm = {"K": 3, "n_init": 1, "n_iter": 5, "max_train_runs": None}
+    y = ~r.target.to_numpy()
+    fl.FeatureLR("s", ["hmm_hist", "behavior"], hmm=hmm).fit(r, y, [5])
+    full = fl.FeatureLR("a", ["hmm_hist", "behavior"], hmm=hmm, hmm_data="all").fit(r, y, [5])
+    alive = r.n_steps > 5
+    assert seen == [(r.split == "hmm_train").sum(), len(r)]           # HMM data
+    assert lr_rows == [(alive & (r.split == "clf_train")).sum(), alive.sum()]  # LR data
+    assert full.get_config()["hmm_data"] == "all"
+    check_prefix_invariance(full, r, 5)
+    with pytest.raises(ValueError):
+        fl.FeatureLR("x", ["hmm"], hmm_data="both")
+
+
 class _Cheater(FailurePredictor):
     """Batch-dependent: standardises within the batch (like batch-norm left in train mode)."""
     name = "cheater"
@@ -172,3 +197,117 @@ def test_step_encoder():
     assert all(np.allclose(s, encode_run(row_, 4)) for s, row_ in zip(seqs, r.to_dict("records")))
     X, mask = pad_batch([x, x[:2]])
     assert X.shape == (2, 4, 19) and mask.sum() == 6 and not X[1, 2:].any()
+
+
+# ---------------------------------------------------------------- model zoo (Phase 4)
+
+def test_hgb_and_landmark_variants_fit_and_are_causal():
+    clear_feature_cache()
+    r = _runs()
+    y = ~r.target.to_numpy()
+    for spec in [{"classifier": "hgb", "clf_params": {"max_iter": 20}},
+                 {"landmark": True},
+                 {"landmark": True, "classifier": "hgb", "clf_params": {"max_iter": 20}}]:
+        m = build_model({"name": "x", "type": "feature_lr", "groups": ["behavior", "ngram"], **spec})
+        m.fit(r.drop(columns="target"), y, [3, 5])
+        assert not m.stochastic
+        for t in (3, 5):
+            p = m.predict_proba(prefix_view(r[r.n_steps > t], t), t)
+            assert ((0 <= p) & (p <= 1)).all()
+            check_prefix_invariance(m, r, t)
+    with pytest.raises(ValueError):
+        build_model({"name": "x", "type": "feature_lr", "groups": ["trigram"], "landmark": True})
+
+
+def test_markov_context_counts_and_llr():
+    from hmm_agents.models.generative import M, MarkovScorer, context_counts
+    C = context_counts([[0, 1, 1], [2]], order=1)
+    # run 0: (START->0), (0->1), (1->1); run 1: (START->2)
+    assert C[0, M * M + 0] == 1 and C[0, 0 * M + 1] == 1 and C[0, 1 * M + 1] == 1
+    assert C[1, M * M + 2] == 1 and C.sum() == 4
+    C2 = context_counts([[0, 1, 1]], order=2)
+    assert C2.sum() == 3 and C2.shape[1] == (M + 1) ** 2 * M
+    # a chain that separates the classes perfectly gets a positive LLR for failures
+    runs = pd.DataFrame({"symbols": [[0, 1] * 5] * 20 + [[2, 3] * 5] * 20, "n_steps": 10})
+    y = np.array([True] * 20 + [False] * 20)
+    sc = MarkovScorer(order=1).fit(runs, y, [4])
+    f = sc.features(prefix_view(runs.assign(run_id=0), 4), 4).iloc[:, 0].to_numpy()
+    assert (f[:20] > 0).all() and (f[20:] < 0).all()
+
+
+def test_supervised_groups_crossfit_and_cchmm(tmp_path, monkeypatch):
+    clear_feature_cache()
+    import hmm_agents.models.feature_lr as fl
+    monkeypatch.setattr(fl, "ROOT", tmp_path)
+    r = _runs(200)
+    y = ~r.target.to_numpy()
+    hmm = {"K": 3, "n_init": 1, "n_iter": 5, "max_train_runs": None}
+    m = build_model({"name": "mk", "type": "feature_lr", "groups": ["markov", "behavior"],
+                     "scorers": {"markov": {"order": 1}}, "crossfit_folds": 3})
+    m.fit(r.drop(columns="target"), y, [5])
+    assert not m.stochastic and "markov1_llr" in m.columns(5)
+    check_prefix_invariance(m, r, 5)
+    c = build_model({"name": "cc", "type": "feature_lr", "groups": ["cchmm"], "hmm": hmm,
+                     "hmm_data": "all", "scorers": {"cchmm": {"n_iter": 3}},
+                     "crossfit_folds": 2})
+    c.fit(r.drop(columns="target"), y, [5])
+    assert c.stochastic and c.columns(5) == ["cchmm_llr", "cchmm_llr_per_step"]
+    sc = c.scorers_["cchmm"]
+    assert np.allclose(sc.B_.sum(1), 1) and all(np.allclose(A.sum(1), 1) for A in sc.A_)
+    assert sc.transition_contrast().shape == (3, 3)
+    check_prefix_invariance(c, r, 5)
+    with pytest.raises(ValueError):
+        build_model({"name": "x", "type": "feature_lr", "groups": ["cchmm"],
+                     "hmm": {"alphabet": "rich"}})
+
+
+def test_rich_alphabet_and_phase_hmm(tmp_path, monkeypatch):
+    clear_feature_cache()
+    import hmm_agents.models.feature_lr as fl
+    from hmm_agents.encoding import N_RICH, rich_symbols
+    from hmm_agents.hmm import CategoricalHMM, PhaseHMM
+    row = {"symbols": [0, 0, 5], "no_match": [0, 0, 0], "success_msg": [0, 0, 1],
+           "test_passed": [0, 0, 0], "commands": ["a", "a", "b"],
+           "viewed_files": ["f", "f", ""], "edited_files": ["", "", ""]}
+    # step 1: new file; step 2: repeated command, file seen; step 3: success message
+    assert list(rich_symbols(row)) == [0 * 8 + 2, 0 * 8 + 4, 5 * 8 + 1]
+    assert list(rich_symbols(row, 2)) == list(rich_symbols(row))[:2] and N_RICH == 96
+    # PhaseHMM with 1 phase = the plain HMM; masks and tied emissions survive EM
+    rng = np.random.default_rng(1)
+    seqs = [rng.integers(0, 12, rng.integers(3, 30)) for _ in range(200)]
+    a = CategoricalHMM(3, 12, n_iter=10, n_init=1, random_state=0).fit(seqs)
+    b = PhaseHMM(3, 1, 12, n_iter=10, n_init=1, random_state=0).fit(seqs)
+    assert np.allclose(a.transmat_, b.transmat_, atol=1e-8)
+    h = PhaseHMM(3, 3, 12, n_iter=10, n_init=1, random_state=0).fit(seqs)
+    assert (h.transmat_[~h.trans_mask_] == 0).all() and (h.startprob_[~h.start_mask_] == 0).all()
+    assert np.allclose(h.emissionprob_[0], h.emissionprob_[2])            # phases share emissions
+    assert np.allclose(h.dwell_pmf(400).sum(1), 1, atol=1e-3)
+    assert h.filter_macro(seqs[:2])[0].shape == (len(seqs[0]), 3)
+    h.save(tmp_path / "p.npz")
+    assert np.allclose(PhaseHMM.load(tmp_path / "p.npz").transmat_, h.transmat_)
+    # both variants run end to end inside FeatureLR
+    monkeypatch.setattr(fl, "ROOT", tmp_path)
+    r = _runs(150)
+    for hs in [{"alphabet": "rich"}, {"n_phases": 2}]:
+        m = build_model({"name": "v", "type": "feature_lr", "groups": ["hmm", "hmm_hist"],
+                         "hmm_data": "all",
+                         "hmm": {"K": 3, "n_init": 1, "n_iter": 3, "max_train_runs": None, **hs}})
+        m.fit(r.drop(columns="target"), ~r.target.to_numpy(), [5])
+        assert len(m.columns(5)) == (3 + 1) + (3 * 3 + 2)
+        check_prefix_invariance(m, r, 5)
+
+
+def test_lds_group(tmp_path, monkeypatch):
+    clear_feature_cache()
+    import hmm_agents.models.feature_lr as fl
+    monkeypatch.setattr(fl, "ROOT", tmp_path)
+    r = _runs(150)
+    for data in ("all", "split"):
+        m = build_model({"name": "k", "type": "feature_lr", "groups": ["lds", "behavior"],
+                         "hmm_data": data, "lds": {"d": 2, "n_iter": 3, "max_train_runs": None}})
+        assert m.stochastic
+        m.fit(r.drop(columns="target"), ~r.target.to_numpy(), [5])
+        assert [c for c in m.columns(5) if c.startswith("lds")] == \
+            ["lds_m0", "lds_m1", "lds_avg0", "lds_avg1", "lds_ll"]
+        check_prefix_invariance(m, r, 5)
+    assert list((tmp_path / "models" / "cache").glob("lds_*.pkl"))

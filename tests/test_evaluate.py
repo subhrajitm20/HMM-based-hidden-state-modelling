@@ -120,3 +120,41 @@ def test_tradeoff_within_fold():
                          "n_steps": [5, 5, 5, 5], "fold": [0, 0, 1, 1]})
     r = tradeoff(pred, stop_fracs=(0.5,)).iloc[0]
     assert r.n_stopped == 2 and r.precision_fail == 1.0  # top of each fold: runs 0 and 2
+
+
+def test_within_issue_auroc_brute_force_and_oracle():
+    """auroc_wi = AUROC over same-issue pairs only; matches brute force, with and
+    without bootstrap weights; an issue-constant score gives exactly 0.5."""
+    from hmm_agents.evaluate import (ORACLE_METHOD, issue_difficulty_oracle,
+                                     weighted_auroc_within)
+    r = np.random.default_rng(3)
+    n = 400
+    g = r.integers(0, 40, n)
+    y = (r.random(n) < 0.3 + 0.01 * g).astype(float)
+    s = np.round(r.random(n) + 0.5 * y, 1)          # ties on purpose
+    w = r.integers(0, 3, (2, n)).astype(float)       # rows of bootstrap-like weights
+
+    def brute(wv):
+        num = den = 0.0
+        for i in range(n):
+            for j in range(n):
+                if g[i] == g[j] and y[i] == 1 and y[j] == 0:
+                    ww = wv[i] * wv[j]
+                    den += ww
+                    num += ww * (1.0 if s[i] > s[j] else 0.5 if s[i] == s[j] else 0.0)
+        return num / den
+    got = weighted_auroc_within(s, y, np.vstack([np.ones(n), w]), g)
+    assert got[0] == pytest.approx(brute(np.ones(n)))
+    assert got[1] == pytest.approx(brute(w[0])) and got[2] == pytest.approx(brute(w[1]))
+    # an issue-constant score has no within-issue signal at all
+    const = (g * 0.01).astype(float)
+    assert weighted_auroc_within(const, y, np.ones((1, n)), g)[0] == pytest.approx(0.5)
+
+    pred = pd.DataFrame({"method": "m", "run_id": np.arange(n), "instance_id": g.astype(str),
+                         "t": 3, "p_fail": s / 1.5, "fail": y.astype(int), "n_steps": 10})
+    o = issue_difficulty_oracle(pred)
+    assert (o.method == ORACLE_METHOD).all() and len(o) == n
+    m = compute_metrics(pd.concat([pred, o]), n_boot=20)
+    row = m[(m.method == ORACLE_METHOD) & (m.cohort == "alive")].iloc[0]
+    assert row.auroc_wi == pytest.approx(0.5) and row.auroc > 0.6
+    assert (m.n_issues_mixed > 0).all()

@@ -26,8 +26,8 @@ import pandas as pd
 import yaml
 
 from .config import ROOT
-from .evaluate import (compute_metrics, paired_diff, print_report, tradeoff,
-                       training_repos, weighted_auroc)
+from .evaluate import (compute_metrics, issue_difficulty_oracle, paired_diff, print_report,
+                       tradeoff, training_repos, weighted_auroc)
 from .features import clear_feature_cache
 from .models import FailurePredictor, build_model, prefix_view
 from .models.base import STEP_COLUMNS
@@ -181,6 +181,16 @@ def _expand_pairs(pairs, multi: dict[str, bool], seeds: list[int]) -> list[tuple
     return out
 
 
+def pairs_from_methods(pairs, methods: set[str]) -> list[tuple[str, str]]:
+    """Expand declared pairs to the methods present in a predictions table: a model run
+    with several seeds is stored as "name@s<seed>" (see _expand_pairs)."""
+    seeds = sorted({int(m.rsplit("@s", 1)[1]) for m in methods
+                    if "@s" in m and m.rsplit("@s", 1)[1].isdigit()})
+    multi = {n: any(m.startswith(n + "@s") for m in methods) for p in pairs or [] for n in p}
+    return [(a, b) for a, b in _expand_pairs(pairs, multi, seeds or [0])
+            if {a, b} <= methods]
+
+
 def run_experiment(exp: dict, cfg: dict, mode: str, final: bool = False,
                    n_boot: int | None = None) -> Path:
     """exp: parsed configs/experiments/<name>.yaml. Returns the output directory.
@@ -307,11 +317,13 @@ def score_predictions(pred, exp, cfg, mode, out, n_boot, prov=None, configs=None
     # in CV every issue is a train issue, so seen/unseen-repo cohorts are meaningless
     seen = None if mode == "cv" else training_repos(ROOT / cfg["split"]["file"])
     print(f"\nBootstrapping {n_boot} issue resamples ...")
-    metrics = compute_metrics(pred, n_boot, seed, ev["fixed_min_steps"], seen)
+    # reference row: how much of the pooled AUROC issue difficulty alone explains
+    metrics = compute_metrics(pd.concat([pred, issue_difficulty_oracle(pred)], ignore_index=True),
+                              n_boot, seed, ev["fixed_min_steps"], seen)
     trade = tradeoff(pred, ev["stop_fracs"])
     pairs = exp.get("_expanded_pairs")
-    if pairs is None:  # rescoring an older result: pairs exist only if all methods do
-        pairs = [tuple(p) for p in exp.get("paired", [])]
+    if pairs is None:  # rescoring: rebuild the per-seed pairs from the saved method names
+        pairs = pairs_from_methods(exp.get("paired", []), set(pred["method"]))
     pairs = [(a, b) for a, b in pairs if {a, b} <= set(pred["method"])]
     paired = pd.concat([paired_diff(pred, a, b, n_boot, seed, ev["fixed_min_steps"], seen)
                         for a, b in pairs], ignore_index=True) if pairs else pd.DataFrame()
@@ -365,8 +377,14 @@ def rescore(exp: dict, cfg: dict, mode: str, n_boot: int | None = None) -> Path:
     pred = pd.read_parquet(out / "predictions.parquet")
     if mode == "cv":
         pred["fold"] = pred["instance_id"].map(load_folds(ROOT / cfg["split"]["folds_file"]))
-    with open(out / "config.yaml", encoding="utf-8") as f:
-        old = yaml.safe_load(f)
+    if (out / "config.yaml").exists():
+        with open(out / "config.yaml", encoding="utf-8") as f:
+            old = yaml.safe_load(f)
+    else:  # the run was interrupted after writing predictions but before scoring
+        old = {"provenance": {"note": "original config.yaml missing (scoring was interrupted); "
+                              "fit provenance unknown", "rescored_from_current_config": True},
+               "models": None,
+               "prefixes": sorted(int(t) for t in pred["t"].unique())}
     n_boot = cfg["eval"]["n_boot"] if n_boot is None else n_boot
     prov = {**old["provenance"], "rescored_at": provenance(cfg)["timestamp"],
             "rescored_commit": provenance(cfg)["git_commit"]}

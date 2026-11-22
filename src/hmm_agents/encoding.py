@@ -77,3 +77,23 @@ def pad_batch(seqs: list[np.ndarray], max_len: int | None = None
         X[i, : len(s)] = s
         mask[i, : len(s)] = True
     return X, mask
+
+
+# ---------------------------------------------------------------------------
+# Rich alphabet for HMMs (checklist 17b): symbol x 3 step flags -> 12 * 8 = 96 symbols
+# ---------------------------------------------------------------------------
+
+RICH_FLAGS = ["repeat_cmd", "new_file", "passed"]
+N_RICH = len(SYMBOLS) * 2 ** len(RICH_FLAGS)
+
+
+def rich_symbols(row, t: int | None = None) -> np.ndarray:
+    """symbol * 8 + repeat_cmd * 4 + new_file * 2 + passed, per step (causal).
+    new_file = first view or first edit of a file; passed = test_passed or success_msg."""
+    x = encode_run(row, t)
+    S = len(SYMBOLS)
+    sym = x[:, :S].argmax(1)
+    repeat = x[:, S + 3] > 0
+    new_file = (x[:, S + 4] > 0) | (x[:, S + 5] > 0)
+    passed = (x[:, S + 2] > 0) | (x[:, S + 1] > 0)
+    return (sym * 8 + repeat * 4 + new_file * 2 + passed).astype(np.int64)

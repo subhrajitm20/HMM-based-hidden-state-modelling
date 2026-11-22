@@ -134,3 +134,19 @@ def test_history_features_are_causal_and_correct():
     occ, mx, ent, dwell, sw = h[:3], h[3:6], h[6:9], h[9], h[10]
     assert np.allclose(occ, f.mean(0)) and np.allclose(mx, f.max(0))
     assert list(ent) == [0, 1, 0] and dwell == 1 and sw == pytest.approx(2 / 6)
+
+
+def test_phase_hmm_init_from_plain_hmm_matches_its_likelihood():
+    """params_from_hmm with 1 phase reproduces the base HMM exactly; with more phases the
+    starting point is a valid phase model and EM from it increases the likelihood."""
+    from hmm_agents.hmm import PhaseHMM
+    r = np.random.default_rng(2)
+    seqs = [r.integers(0, 6, r.integers(3, 25)) for _ in range(150)]
+    base = CategoricalHMM(3, 6, n_iter=20, n_init=1, random_state=0).fit(seqs)
+    pi, A, B = PhaseHMM.params_from_hmm(base, 1)
+    assert np.allclose(A, base.transmat_) and np.allclose(B, base.emissionprob_)
+    ph = PhaseHMM(3, 2, 6, n_iter=15, n_init=1)
+    ph.init_params = PhaseHMM.params_from_hmm(base, 2)
+    assert (ph.init_params[1][~ph.trans_mask_] == 0).all()
+    ph.fit(seqs)
+    assert (np.diff(ph.history_) > -1e-9).all() and len(ph.history_) > 1

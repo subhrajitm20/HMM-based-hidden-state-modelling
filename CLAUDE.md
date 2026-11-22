@@ -52,10 +52,14 @@ src/hmm_agents/
   parsing.py                trajectory -> Step(action, error, command, files, flags) -> 12 symbols
   data.py                   download shards; build runs table (one row per run, per-step lists)
   splits.py                 frozen split table: build (00), lookup + hash fallback (02)
-  hmm.py                    CategoricalHMM from scratch (Baum-Welch, filter, smooth, viterbi, BIC)
+  hmm.py                    CategoricalHMM from scratch (Baum-Welch, filter, smooth, viterbi, BIC);
+                            PhaseHMM (explicit durations via Coxian phases = HSMM approximation)
+  lds.py                    Gaussian linear dynamical system (Kalman filter, RTS smoother, EM)
   features.py               prefix feature groups: behaviour, HMM, trap history, n-grams
   encoding.py               shared per-step numeric encoder (19-D) for sequence models
-  models/                   FailurePredictor contract (base.py), registry, FeatureLR baselines
+  models/                   FailurePredictor contract (base.py), registry, FeatureLR (all
+                            current models: LR/trees, per-t/landmark, feature groups incl.
+                            HMM variants, LDS); generative.py = cross-fitted Markov / class-HMM
   runner.py                 protocol runner: cv / val / test, leakage check, provenance
   evaluate.py               model-agnostic harness: predictions table -> metrics with
                             issue-bootstrap CIs, cohorts, paired diffs, stopping trade-off
@@ -72,12 +76,12 @@ scripts/compare.py          paired comparison of any two <exp_dir>:<method>
 scripts/validate_parser.py  writes docs/parser_validation.md (20-run sheet to check by hand)
 scripts/experiments/        one-off experiments (expNN_*.py), output to results/experiments/
 tests/                      pytest; HMM checked against brute force and hmmlearn; parser cases
-dev_docs/                   numbered design log (00 intro, 01 setup, 02 parser, 03 first run, 04 frozen splits, 05 baseline, 06 eval harness, 07 calibration + restarts, 08 trap history, 09 model interface + runner, 10 CV confirmation, 11 readiness, 12 HMM vs n-gram, …)
+dev_docs/                   numbered design log (00 intro, 01 setup, 02 parser, 03 first run, 04 frozen splits, 05 baseline, 06 eval harness, 07 calibration + restarts, 08 trap history, 09 model interface + runner, 10 CV confirmation, 11 readiness, 12 HMM vs n-gram, 13 within-issue AUROC, 14 model zoo, …)
 data/ models/ results/      generated, git-ignored; experiments in results/<exp>/<split>/
 ```
 
 Run things with `.venv/bin/python` (Python 3.14 venv, package installed with `pip install -e .`).
-`pytest` runs 102 tests in about 10 s. `02_preprocess.py` on all shards takes about 2 min.
+`pytest` runs 112 tests in about 10 s. `02_preprocess.py` on all shards takes about 2 min.
 
 ## Vocabulary
 
@@ -138,6 +142,11 @@ Done:
   (2× data: +0.034 at t=30). At equal data, HMM ≈ n-gram at t ≤ 20 and better at t=5/30.
   HMM features subsume n-grams; trigrams don't help. Next: give the HMM model the full
   data (7c).
+- **Within-issue AUROC** (`dev_docs/13`): harness metric `auroc_wi` (pairs of runs of
+  the same issue only) and reference row `oracle:issue_difficulty`. At t=10 all models ≈
+  0.59 within issue (vs 0.66–0.68 pooled), and the HMM's pooled gain over behaviour is
+  issue-level (within-issue −0.010 [−0.027, +0.007]). At t=30 sequence features gain
+  about +0.04 within issue (CI includes 0). Report both numbers for every comparison.
 - **Readiness for new models** (`dev_docs/11`): seeds, tuning grids, grouped holdout,
   saved models, shared step encoder, end-to-end runner test; legacy `05` retired.
   Refactored runner reproduces previous CV predictions bit-for-bit.
@@ -165,8 +174,9 @@ Not done / caveats:
 ## Next steps
 
 **The to-do list is `docs/CHECKLIST.md`.** Work it top to bottom and tick items there; don't
-keep a second list here. Current item: **7c. Full data budget for the HMM model** (`hmm.fit_on: all` vs the 50/50
-split, CV). 7b done (`dev_docs/12`); readiness R0–R5, R7 done (`dev_docs/11`); R6
+keep a second list here. Current item: **Phase 4 model comparison** (`dev_docs/14`; `zoo_classifiers.yaml`,
+`zoo_hmm_family.yaml`). 7c done: `hmm_data: all` is the HMM reference
+(`hmm_hist+behavior_all`). 7b done (`dev_docs/12`); readiness R0–R5, R7 done (`dev_docs/11`); R6
 (environment) is the user's.
 **All work follows `docs/PROTOCOL.md`** (signed off): develop by CV inside train, val only
 for pre-declared confirmations (logged), test once.
@@ -179,7 +189,12 @@ Key context for upcoming items:
   `12`). Any new model must beat the n-gram baseline, not just behaviour features. Compare
   at **equal data budgets** (the HMM model's LR currently sees half the train runs).
 - In CV mode, AUROC is computed within folds (pooled out-of-fold AUROC is biased by
-  fold-specific intercepts). Use `--rescore` to re-score saved predictions.
+  fold-specific intercepts). Use `--rescore` to re-score saved predictions. CV
+  `predictions.parquet` has no `fold` column: attach it (`load_folds`) before scoring by
+  hand, or the AUROC is the biased pooled one.
+- Pooled AUROC mostly measures issue difficulty. Always also look at `auroc_wi`
+  (`dev_docs/13`).
+- Course plan (2026-11-20): compare many models under one protocol (checklist Phase 4).
 - K=8 wins only because it is the grid maximum. EM finds the K ≥ 6 optimum in 1/10
   restarts (`dev_docs/07`, `docs/PROGRESS.md` Q2).
 - Don't fit separate HMMs for successful and failing runs (their states aren't

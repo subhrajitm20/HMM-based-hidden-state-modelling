@@ -1,0 +1,24 @@
+# Checklist item 7c: give the HMM model the full data budget. CV ONLY (development).
+# dev_docs/12 found the n-gram's edge over hmm_hist+behavior was its LR seeing 2x the data.
+# hmm_data: all  -> HMM and LR both on all train runs (no label leakage: HMM is unsupervised).
+# Note: the HMM itself is capped at max_train_runs = 8000 sampled runs either way, so in
+# practice this mainly doubles the LR's data.
+# Questions:
+#  Q1 Does the full budget help the HMM model?        split vs all
+#  Q2 With equal budgets, does HMM beat n-grams?       ngram+behavior vs hmm_hist+behavior_all
+#  Q3 Primary-endpoint check still holds?              behavior vs hmm_hist+behavior_all
+# If Q1 is *negative* (all < split), in-sample HMM features are hurting the LR -> try
+# cross-fitting (the fallback in the checklist).
+name: hmm_full_data
+seeds: [0, 1, 2]   # protocol §3: 3 seeds for stochastic (HMM) models; deterministic ones run once
+models:
+  - {name: behavior, type: feature_lr, groups: [behavior, context]}
+  - {name: ngram+behavior, type: feature_lr, groups: [ngram, behavior, context]}
+  - {name: hmm_hist+behavior, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
+     hmm: {K: 8}}
+  - {name: hmm_hist+behavior_all, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
+     hmm: {K: 8}, hmm_data: all}
+paired:
+  - [hmm_hist+behavior, hmm_hist+behavior_all]   # Q1
+  - [ngram+behavior, hmm_hist+behavior_all]      # Q2
+  - [behavior, hmm_hist+behavior_all]            # Q3

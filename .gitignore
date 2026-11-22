@@ -19,3 +19,6 @@ venv/
 Thumbs.db
 .vscode/
 .idea/
+
+# Private notes (not for the repo)
+/personal_notes.md

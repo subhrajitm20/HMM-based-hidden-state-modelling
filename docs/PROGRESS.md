@@ -201,6 +201,21 @@ Current best (val): **`hmm_hist+behavior`**, AUROC 0.703 at t=10 and 0.757 at t=
 
 Current best: **`ngram+behavior`** ≈ **`hmm_hist+behavior`**: AUROC ≈ 0.68 (CV) / 0.70
 (val) at t=10.
+
+8. **Bad run, or hard issue?** (`dev_docs/13`) Each issue has about 22 runs, and some
+   issues are much harder than others. The usual AUROC compares failing and successful
+   runs from *any* issues. So a model scores well just by noticing "this issue looks
+   hard", without telling a bad run from a good one on the *same* issue. We now also
+   report **within-issue AUROC**, which only compares runs of the same issue.
+   - At t=10 every model drops to about **0.59 within issue** (from 0.66–0.68). That
+     matches a recent paper on this same dataset (arXiv 2610.05572).
+   - The HMM features' gain at t=10 is **entirely issue-level**: +0.014 pooled, but −0.010
+     [−0.027, +0.007] within issue. They help recognise hard issues early, not bad runs.
+   - By t=30 the sequence features (HMM or n-gram) gain about +0.04 within issue as well,
+     but the intervals still include 0. Run-level signal shows up later in a run.
+
+   Nothing is wrong with the earlier results; they answer a different question. From now
+   on every comparison reports both numbers.
 *Details: `dev_docs/08_trap_history_features.md`, `dev_docs/10_confirm_trap_features_cv.md`.*
 
 ## 10. Status
@@ -381,3 +396,42 @@ To strengthen the claim:
 - richer symbols (file or error identity);
 - per-agent cohorts;
 - ideally, the same pipeline on trajectories from a different agent scaffold.
+
+### Q5. Could the chosen features favour some models over others?
+
+Yes, and it's worth keeping two questions apart: the **representation** (what a model
+receives) and the **model** (what it does with it).
+
+- **Information is equal by construction.** Every model only receives `prefix_view`, so
+  every model has access to the same underlying data.
+- **Feature design is not neutral.**
+  - The 15 behaviour features are aggregate counts designed for a logistic regression
+    (picked from domain intuition in the proposal, not tuned on our data).
+  - Sequence models get the 19-D per-step encoder (`dev_docs/11`), designed to carry the
+    same raw information.
+  - Gap: issue length isn't in the per-step encoder, so give it to sequence models as a
+    static input.
+- **The HMM is information-handicapped.** It only sees the 12 symbols, not repeated
+  commands, file novelty or the parser flags. That makes its parity with behaviour and
+  n-gram features more notable, and it suggests an HMM with emissions over the richer
+  encoding.
+- **Considered and declined (2026-11-20):** a protocol rule to report every new model
+  both on the shared step encoding alone and with the behaviour aggregates added. Not
+  adopted. Keep the caveat in mind when interpreting a gain: it may come from the
+  features a model sees, not from the model.
+
+### Q6. Are HMM features useful for prediction, apart from interpretation?
+
+Modestly. They're as good as the best simple alternative, not better (`dev_docs/10`, `12`).
+
+- **Versus behaviour features only:** +0.014 to +0.021 AUROC at t=10 (CV and val).
+- **Versus n-grams at an equal data budget:**
+  - a tie at t ≤ 20;
+  - HMM slightly better at t=5 (+0.006);
+  - the HMM adds +0.019 on top of n-grams at t=30 (long runs only).
+- **Compact:** 26 HMM features carry what 156 n-gram features do. N-grams add nothing to
+  the HMM.
+
+In short: a compact, interpretable sequence summary with n-gram-level prediction and a
+small edge on long runs. Its distinctive value is explanation. Still to come: the full
+data budget (checklist 7c) and an HMM over the richer per-step encoding.
