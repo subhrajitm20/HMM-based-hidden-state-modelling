@@ -12,3 +12,6 @@ huggingface_hub>=0.22
 hmmlearn>=0.3.2      # reference implementation, used only in tests
 pytest>=8
 ipykernel>=6.29
+# neural models (models/neural.py) and step-text embeddings (scripts/05_embed_steps.py)
+torch>=2.5
+sentence-transformers>=3.0

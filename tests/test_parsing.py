@@ -2,7 +2,8 @@
 import pandas as pd
 import pytest
 
-from hmm_agents.parsing import classify_action, extract_command, is_error, parse_trajectory
+from hmm_agents.parsing import (classify_action, extract_command, is_error, parse_trajectory,
+                                step_texts)
 from hmm_agents.splits import make_splits
 
 
@@ -62,6 +63,11 @@ def test_parse_trajectory_pairs_actions_with_observations():
     assert [s.action for s in steps] == ["inspect", "edit", "test", "submit"]
     assert [s.error for s in steps] == [False, False, True, False]
     assert steps[0].viewed_file == "/r/a.py" and steps[1].edited_file == "/r/a.py"
+
+    texts = step_texts(traj)  # one (command, output) pair per parsed step, same order
+    assert len(texts) == len(steps)
+    assert texts[2] == ("python a.py", "Traceback (most recent call last):\nNameError: y")
+    assert texts[3] == ("submit", "")
 
 
 def test_splits_keep_instances_together():

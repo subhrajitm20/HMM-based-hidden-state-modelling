@@ -1,11 +1,21 @@
 """Model registry: experiment configs refer to models by `type`."""
 from __future__ import annotations
 
+from typing import Callable
+
 from .base import FailurePredictor, group_holdout, prefix_view
 from .feature_lr import FeatureLR
 
-REGISTRY: dict[str, type[FailurePredictor]] = {
+
+def _seqnet(**kw):
+    # imported lazily so the rest of the package works without torch installed
+    from .neural import SequenceNet
+    return SequenceNet(**kw)
+
+
+REGISTRY: dict[str, Callable[..., FailurePredictor]] = {
     "feature_lr": FeatureLR,
+    "seqnet": _seqnet,
 }
 
 

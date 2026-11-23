@@ -71,6 +71,7 @@ changed from fit to fit, so we no longer count them as findings.
 | behaviour + HMM history | 0.685 | 0.746 |
 | behaviour + symbol pair counts (n-grams) | 0.683 | 0.747 |
 | gradient-boosted trees on everything | 0.678 | 0.778 |
+| small neural nets (CNN / GRU / Transformer) on the same step data | 0.70 | 0.77–0.79 |
 
 - **History matters.** The HMM features first added nothing when they only said which
   state the agent is in *now*. Adding the run's history of states fixed that: +0.014
@@ -79,10 +80,17 @@ changed from fit to fit, so we no longer count them as findings.
 - **The HMM ties with simple pair counts.** With the same training data, the HMM's 26
   features predict as well as 156 symbol-pair counts. The HMM is only clearly better when
   both get nothing but the symbols, and only on long runs (+0.02 to +0.03 at t = 30).
-- **Nothing gets past about 0.68 at step 10.** We tried trees, a single model across all
+- **Hand-built features stall at about 0.68 at step 10.** Trees, a single model across all
   steps, class-conditional Markov chains and HMMs, an HMM with a bigger alphabet, an HSMM
-  (explicit time-in-state) and a Kalman filter. All landed within 0.01 of each other or
-  did worse. Trees only help on long runs.
+  (explicit time-in-state) and a Kalman filter all landed within 0.01 of each other or did
+  worse. Trees only help on long runs.
+- **Neural nets do get past it.** A small causal CNN, a GRU and a Transformer, given exactly
+  the same per-step information, reach about 0.70 at step 10 (+0.015 over the HMM model,
+  interval above zero in all 3 seeds) and 0.77–0.79 at step 30 (+0.04). Which network
+  doesn't matter much. Adding a text embedding of each step's command and output made
+  things *worse*, most likely because the network starts recognising the project instead
+  of the behaviour. So the HMM is not the most accurate predictor; its value is that its
+  states have names and one of them is a real failure mode (below).
 - **K = 8 is the right number of states.** Fewer states do worse on long runs, and more
   states only add modes that don't come back between fits.
 
@@ -90,7 +98,8 @@ changed from fit to fit, so we no longer count them as findings.
 never solved by any run, so a model can score well just by spotting hard issues. If we
 only compare runs of the *same* issue, every model drops to about 0.59–0.61 at t = 10,
 rising to about 0.70 by t = 30. Another study on the same dataset reports the same
-number.
+number. The neural nets don't do clearly better here at step 10 (+0.01, not significant),
+but by step 20 the Transformer finds noticeably more (0.70 vs 0.65 for the HMM model).
 
 **One trap really is about the run, the other is about the issue.** This is our main new
 result.
@@ -138,6 +147,7 @@ python scripts/01_download.py          # download the 12 shards (~1.1 GB)
 python scripts/02_preprocess.py        # parse everything into data/processed/runs.parquet (~2 min)
 python scripts/03_train_hmm.py         # fit HMMs for several K
 python scripts/04_interpret.py         # Viterbi paths, time in each state, transition differences
+python scripts/05_embed_steps.py       # text embeddings of each step, only for the *_text neural models (~40 min)
 
 # experiments: cross-validation first, val only to confirm a claim written in the file
 python scripts/run_experiment.py configs/experiments/zoo_classifiers.yaml --mode cv
@@ -166,6 +176,7 @@ src/hmm_agents/
   features.py            behaviour, HMM and n-gram features for a prefix
   encoding.py            per-step numeric encoding for sequence models
   models/                the model interface and all models we compare
+                         (neural.py: causal CNN, GRU and Transformer)
   runner.py              trains and scores models the same way every time
   evaluate.py            metrics, bootstrap intervals, paired comparisons, stopping trade-off
   viz.py                 plots

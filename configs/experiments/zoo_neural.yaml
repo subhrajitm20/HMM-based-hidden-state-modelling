@@ -1,0 +1,32 @@
+# Model comparison, part 3: neural sequence models against the HMM. CV only.
+# cnn / gru / transformer get the same per-step information as the HMM and behaviour
+# models (the 19-number step encoding) plus issue length. The *_text models also get an
+# embedding of each step's command and output (scripts/05_embed_steps.py), so they see
+# more than any other model; compare them separately.
+# Settings were fixed before running (no tuning grid). Look at pooled and within-issue AUROC.
+name: zoo_neural
+seeds: [0, 1, 2]
+models:
+  - {name: behavior, type: feature_lr, groups: [behavior, context]}
+  - {name: ngram+behavior, type: feature_lr, groups: [ngram, behavior, context]}
+  - {name: hmm_hist+behavior_all, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
+     hmm: {K: 8}, hmm_data: all}
+  # 1. causal CNN: learned short patterns, the neural version of n-grams
+  - {name: cnn, type: seqnet, arch: cnn, hidden: 64, layers: 2, kernel: 3}
+  # 2. GRU: learned long memory
+  - {name: gru, type: seqnet, arch: gru, hidden: 64, layers: 1}
+  # 3. small causal Transformer, pretrained to predict the next step's symbol
+  - {name: transformer, type: seqnet, arch: transformer, hidden: 64, layers: 2, heads: 4,
+     pretrain_epochs: 10}
+  # 4. the same networks with text embeddings of every step
+  - {name: gru_text, type: seqnet, arch: gru, hidden: 64, layers: 1, text: true}
+  - {name: transformer_text, type: seqnet, arch: transformer, hidden: 64, layers: 2, heads: 4,
+     pretrain_epochs: 10, text: true}
+paired:
+  - [ngram+behavior, cnn]                 # learned vs counted short patterns
+  - [hmm_hist+behavior_all, gru]          # black-box memory vs HMM states
+  - [hmm_hist+behavior_all, transformer]  # modern pretrained model vs HMM states
+  - [gru, transformer]
+  - [gru, gru_text]                       # does the step text add anything?
+  - [transformer, transformer_text]
+  - [hmm_hist+behavior_all, gru_text]

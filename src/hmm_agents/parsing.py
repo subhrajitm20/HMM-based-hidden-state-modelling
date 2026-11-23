@@ -237,6 +237,20 @@ def _normalize(command: str) -> str:
     return " ".join(command.splitlines()[0].split()) if command else ""
 
 
+def step_texts(trajectory: list[dict]) -> list[tuple[str, str]]:
+    """(command, observation) for every step, paired the same way as parse_trajectory,
+    so the i-th entry belongs to the i-th parsed step. Used for text embeddings."""
+    msgs = [m for m in trajectory if m.get("role") in ("user", "ai")]
+    out = []
+    for i, m in enumerate(msgs):
+        if m["role"] != "ai":
+            continue
+        has_obs = i + 1 < len(msgs) and msgs[i + 1]["role"] == "user"
+        out.append((extract_command(m.get("text") or ""),
+                    (msgs[i + 1].get("text") or "") if has_obs else ""))
+    return out
+
+
 def parse_trajectory(trajectory: list[dict], instance_id: str | None = None
                      ) -> tuple[list[Step], str]:
     """Return (steps, issue_text). `instance_id` is used only to recognise the repo's CLI."""
