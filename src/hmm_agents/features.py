@@ -1,9 +1,8 @@
 """Prefix features for early failure prediction.
 
-Every feature for prefix length t uses ONLY steps 1..t of the run. HMM features
-come from the forward (filtering) recursion, never Viterbi/smoothing. Models assemble
-these groups themselves (models/feature_lr.py); z-scoring within acting model lives
-there too (WithinModelScaler).
+A feature at prefix length t only looks at steps 1..t. HMM features use the forward
+(filtering) pass, never Viterbi or smoothing, since those look at later steps. The
+models in models/feature_lr.py combine these groups and do the scaling.
 """
 from __future__ import annotations
 
@@ -39,8 +38,7 @@ def behavior_features(row: pd.Series, t: int) -> dict[str, float]:
         "repeat_cmds": len(cmds) - len(set(cmds)),
         "n_viewed_files": len({f for f in row["viewed_files"][:t] if f}),
         "n_edited_files": len({f for f in row["edited_files"][:t] if f}),
-        # "passed" = a test suite passed OR the agent's script printed a success message
-        # (exp01 / dev_docs/02_parser_revamp.md, decision 3).
+        # counts as passed if a test suite passed or the agent's script printed a success message
         "any_test_passed": float(any(row["test_passed"][:t]) or any(row["success_msg"][:t])),
         "first_edit_step": (edits[0] + 1) if edits else t + 1,
         "has_edited": float(bool(edits)),
@@ -78,8 +76,8 @@ def ngram_names() -> list[str]:
 
 
 def ngram_features(symbol_prefixes: list, t: int) -> np.ndarray:
-    """Plain sequence summary (the baseline the HMM must beat, checklist item 5):
-    unigram frequencies (12) and bigram frequencies (144) of the first t symbols."""
+    """Plain sequence summary used as a baseline for the HMM: unigram (12) and
+    bigram (144) frequencies of the first t symbols."""
     from .parsing import SYMBOLS
     S = len(SYMBOLS)
     out = np.zeros((len(symbol_prefixes), S + S * S))
@@ -118,8 +116,8 @@ def hmm_feature_names(K: int) -> list[str]:
     return [f"p_state_{k}" for k in range(K)] + ["prefix_loglik_per_step"]
 
 
-ENTER_RUN = 3  # "entered state k" = k was the most likely filtered state 3 steps in a row
-               # (same rule as the Viterbi trap analysis in dev_docs/05, but causal)
+# A run has "entered" state k once k was the most likely filtered state 3 steps in a row.
+ENTER_RUN = 3
 
 
 def _longest_run(mask: np.ndarray) -> int:
@@ -131,7 +129,7 @@ def _longest_run(mask: np.ndarray) -> int:
 
 
 def history_from_filtered(filt: np.ndarray) -> np.ndarray:
-    """Trap-history summary of ONE prefix's filtered posteriors (t x K), all causal:
+    """Trap-history summary of one prefix's filtered posteriors (t x K), all causal:
     occ_k     mean P(z_s = k | x_1..s) over s <= t  (share of time spent in k)
     max_k     max  P(z_s = k | x_1..s) over s <= t  (was k ever likely?)
     entered_k 1 if k was the argmax for >= ENTER_RUN consecutive steps

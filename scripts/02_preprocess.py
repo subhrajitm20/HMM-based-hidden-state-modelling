@@ -26,7 +26,7 @@ df = stratified_subsample(df, cfg["data"]["max_runs"], cfg["seed"])
 sc = cfg["split"]
 split_file = ROOT / sc["file"]
 if not split_file.exists():
-    raise SystemExit(f"{split_file} missing. Run scripts/00_make_splits.py once (it is committed).")
+    raise SystemExit(f"{split_file} missing. Run scripts/make_splits.py once (it is committed).")
 fractions = split_fractions(sc["test"], sc["val"], sc["hmm_frac_of_train"])
 split, n_fallback = assign_splits(df["instance_id"], load_split_table(split_file), fractions)
 df["split"] = split.values

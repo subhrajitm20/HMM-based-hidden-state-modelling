@@ -1,4 +1,4 @@
-"""Experiment 01: two open parser decisions (see dev_docs/02_parser_revamp.md).
+"""Experiment 01: settle two parser decisions with data instead of guessing.
 
 D1  Should a search that finds nothing ("No matches found") count as an error?
       err       -> inspect+err (current behaviour)
@@ -9,7 +9,7 @@ D3  What should `any_test_passed` mean?
       msg       -> suite OR the agent's script printed a success message
       clean     -> any test/execute step that ran without an error
 
-Evidence used (TRAINING SPLITS ONLY: hmm_train + clf_train; val/test untouched):
+Evidence used (training splits only: hmm_train + clf_train; val/test untouched):
   1. Behaviour: what does the agent do right after the step? (next-action distribution,
      Jensen-Shannon distance between categories). Tells us what the step *means* to the agent.
   2. Outcome: does the event relate to failure like an error does or like a success does?

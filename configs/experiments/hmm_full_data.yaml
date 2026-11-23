@@ -1,5 +1,5 @@
-# Checklist item 7c: give the HMM model the full data budget. CV ONLY (development).
-# dev_docs/12 found the n-gram's edge over hmm_hist+behavior was its LR seeing 2x the data.
+# Give the HMM model the full training data. CV only.
+# Earlier, the n-gram model's edge over hmm_hist+behavior came from its LR seeing 2x the data.
 # hmm_data: all  -> HMM and LR both on all train runs (no label leakage: HMM is unsupervised).
 # Note: the HMM itself is capped at max_train_runs = 8000 sampled runs either way, so in
 # practice this mainly doubles the LR's data.
@@ -8,9 +8,9 @@
 #  Q2 With equal budgets, does HMM beat n-grams?       ngram+behavior vs hmm_hist+behavior_all
 #  Q3 Primary-endpoint check still holds?              behavior vs hmm_hist+behavior_all
 # If Q1 is *negative* (all < split), in-sample HMM features are hurting the LR -> try
-# cross-fitting (the fallback in the checklist).
+# cross-fitting instead.
 name: hmm_full_data
-seeds: [0, 1, 2]   # protocol §3: 3 seeds for stochastic (HMM) models; deterministic ones run once
+seeds: [0, 1, 2]   # 3 seeds for models that depend on the seed (HMM); the rest run once
 models:
   - {name: behavior, type: feature_lr, groups: [behavior, context]}
   - {name: ngram+behavior, type: feature_lr, groups: [ngram, behavior, context]}

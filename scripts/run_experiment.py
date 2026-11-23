@@ -1,11 +1,11 @@
-"""Run an experiment under the evaluation protocol (docs/PROTOCOL.md).
+"""Run an experiment: fit the models, write predictions and score them.
 
     python scripts/run_experiment.py configs/experiments/<name>.yaml --mode cv
     python scripts/run_experiment.py configs/experiments/<name>.yaml --mode val
     python scripts/run_experiment.py configs/experiments/<name>.yaml --mode test --final
 
-Develop with --mode cv. Use --mode val only to confirm a finished, pre-declared claim
-(it is logged in logs/val_runs.log). Outputs: results/<name>/<mode>/.
+Develop with --mode cv. Use --mode val only to confirm a claim that was written into the
+experiment file beforehand (each val run is logged in logs/val_runs.log). Outputs: results/<name>/<mode>/.
 """
 import argparse
 

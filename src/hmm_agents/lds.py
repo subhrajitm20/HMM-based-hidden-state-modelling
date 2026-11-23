@@ -1,17 +1,17 @@
-"""Linear dynamical system (Kalman filter / RTS smoother / EM) from scratch (checklist 18b).
+"""Linear dynamical system (Kalman filter, RTS smoother, EM), written from scratch.
 
     z_1 ~ N(mu0, V0),   z_t = A z_{t-1} + w_t,  w ~ N(0, Q)          (latent, d-dim)
     y_t = C z_t + b + v_t,  v ~ N(0, R),  R diagonal                  (observed, D-dim)
 
 Observations are the shared 19-D step encoding (encoding.py). Most of it is 0/1, so the
-Gaussian observation model is an approximation (dev_docs/11 §4): the model is compared by
+Gaussian observation model is only an approximation. We compare it with other models by
 AUROC, never by likelihood against the HMM.
 
 Speed-up used throughout: with no missing values, the covariance recursions do not depend
-on the data. So the filtered / predicted covariances and gains are computed ONCE per time
+on the data. So the filtered / predicted covariances and gains are computed once per time
 step and shared by all sequences; only the means are per sequence. The smoothed covariance
 depends on the sequence length L, so it is computed once per distinct length.
-Prediction uses filtering only (hard rule 2); the smoother is used inside EM.
+Prediction uses filtering only; the smoother is only used inside EM.
 """
 from __future__ import annotations
 

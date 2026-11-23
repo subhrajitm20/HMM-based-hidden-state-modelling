@@ -72,7 +72,7 @@ def test_splits_keep_instances_together():
     assert set(df.split) == {"hmm_train", "clf_train", "val", "test"}
 
 
-# ---- cases found by the dataset-wide parser audit (2026-11-18) -------------------
+# ---- cases found while checking the parser on the whole dataset ---------------------
 @pytest.mark.parametrize("cmd,repo,action", [
     ("cd /repo && python reproduce.py", None, "test"),        # chained: most active segment
     ("cd.. && pytest tests/", None, "test"),

@@ -1,11 +1,9 @@
 """Shared per-step numeric encoding for sequence models (GRU, SLDS, Kalman-type, ...).
 
-Every continuous-state or neural model should consume the SAME step representation, so
-that differences between models come from the model, not from private feature choices.
-See dev_docs/11 for the design and for how continuous-state models should treat these
-(mostly binary) observations.
+All continuous-state and neural models use this same step representation, so that any
+difference between them comes from the model and not from its inputs.
 
-Each step i of a run becomes a vector x_i built ONLY from steps 1..i (causal):
+Step i of a run becomes a vector x_i built only from steps 1..i:
 
     sym_<symbol>      one-hot of the 12 action x ok/err symbols            (12)
     no_match          the step was an empty search                          (1)
@@ -66,7 +64,7 @@ def encode_prefixes(prefix_runs: pd.DataFrame) -> list[np.ndarray]:
 
 def pad_batch(seqs: list[np.ndarray], max_len: int | None = None
               ) -> tuple[np.ndarray, np.ndarray]:
-    """Right-pad to (N, T, D) with a boolean mask (N, T). Long sequences keep their LAST
+    """Right-pad to (N, T, D) with a boolean mask (N, T). Long sequences keep their last
     max_len steps (the most recent behaviour), if max_len is given."""
     if max_len is not None:
         seqs = [s[-max_len:] for s in seqs]
@@ -79,9 +77,7 @@ def pad_batch(seqs: list[np.ndarray], max_len: int | None = None
     return X, mask
 
 
-# ---------------------------------------------------------------------------
-# Rich alphabet for HMMs (checklist 17b): symbol x 3 step flags -> 12 * 8 = 96 symbols
-# ---------------------------------------------------------------------------
+# Richer alphabet for the HMM: symbol x 3 step flags = 12 * 8 = 96 symbols
 
 RICH_FLAGS = ["repeat_cmd", "new_file", "passed"]
 N_RICH = len(SYMBOLS) * 2 ** len(RICH_FLAGS)

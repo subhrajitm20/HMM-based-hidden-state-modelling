@@ -1,22 +1,22 @@
-"""Supervised generative scorers used as FeatureLR feature groups (checklist 15b, 16).
+"""Supervised generative scorers, used as feature groups in FeatureLR.
 
 Each scorer learns one sequence model per class (fail / success) and outputs the
 log-likelihood ratio  log p(x_1..t | fail) - log p(x_1..t | success)  of a prefix. The
 feature LR turns it into a calibrated probability (and can combine it with behaviour
 features).
 
-The scores use LABELS, so features of the LR's own training runs must be out-of-fold:
+The scores use labels, so features of the LR's own training runs must be out-of-fold:
 FeatureLR cross-fits them by issue (`crossfit_folds`). Without that the LR would see
 in-sample likelihood ratios, which are more extreme than held-out ones, and overweight
 them.
 
     markov   class-conditional Markov chain of a given order on the 12 symbols, fitted
              per prefix length t on the training prefixes (Dirichlet-smoothed)
-    cchmm    class-conditional HMM: ONE set of hidden states with SHARED emissions, and
-             class-specific start / transition probabilities. Initialised from the
+    cchmm    class-conditional HMM: one set of hidden states with shared emissions, and
+             separate start / transition probabilities per class. It starts from the
              unsupervised HMM of the same training runs, so its states are the familiar
-             traps; the class-specific transitions say how failing and successful runs
-             move between the same states (docs/PROGRESS.md Q3)
+             ones, and the per-class transitions show how failing and successful runs
+             move between the same states.
 """
 from __future__ import annotations
 

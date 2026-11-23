@@ -1,20 +1,16 @@
-"""Frozen, issue-grouped, outcome-stratified splits.
+"""Issue-grouped train/val/test splits, fixed once and saved to disk.
 
-All runs of the same GitHub issue (instance_id) land in the same split, so no model
-can memorize issue-specific patterns. Issues are stratified by their solve rate so
-every split has a similar success ratio.
+All runs of the same GitHub issue go to the same split, and issues are stratified by
+how often they were solved so every split has about the same success rate.
 
-Splits:
-    hmm_train  - fit the HMM (unsupervised)
-    clf_train  - fit the classifier on HMM outputs (avoids optimistic features)
-    val        - choose K, regularization, prefix policy
-    test       - touched once, at the end (run_experiment.py --mode test --final)
+    hmm_train, clf_train   training data (both halves are used for training now)
+    val                    checking finished models
+    test                   used once, at the very end
 
-The assignment is made ONCE by `scripts/00_make_splits.py` from raw metadata of all
-12 shards and committed as `configs/splits.csv`. `02_preprocess.py` only looks it
-up, so parser, config or shard changes can never move an issue between splits.
-An issue missing from the file (new data) gets a deterministic hash-based split
-(`hash_split`), so it is stable too. See dev_docs/04_frozen_splits.md.
+`scripts/make_splits.py` builds the table once and saves it as `configs/splits.csv`.
+After that the pipeline only looks issues up, so changing the parser or the config
+can't move an issue to another split. Issues that aren't in the table get a split from
+a hash of their id, which is also stable.
 """
 from __future__ import annotations
 
@@ -55,8 +51,8 @@ def _assign_issues(rate: pd.Series, test: float, val: float, hmm_frac_of_train: 
 
 def make_splits(df: pd.DataFrame, test: float, val: float, hmm_frac_of_train: float,
                 seed: int) -> pd.Series:
-    """Run-level frame (instance_id, target) -> split per run. Used to BUILD the frozen
-    table; the pipeline itself uses `assign_splits`."""
+    """Split per run, from a run-level frame with instance_id and target. Only used to
+    build the saved table; the pipeline itself uses `assign_splits`."""
     rate = df.groupby("instance_id")["target"].mean()
     assignment = _assign_issues(rate, test, val, hmm_frac_of_train, seed)
     return df["instance_id"].map(assignment).rename("split")
@@ -104,9 +100,7 @@ def assign_splits(instance_ids: pd.Series, frozen: pd.Series,
     return split.rename("split"), len(missing)
 
 
-# ---------------------------------------------------------------------------
-# Frozen cross-validation folds over the TRAIN issues (docs/PROTOCOL.md §3)
-# ---------------------------------------------------------------------------
+# Cross-validation folds over the training issues (also saved once, configs/folds.csv)
 
 TRAIN_SPLITS = ["hmm_train", "clf_train"]
 

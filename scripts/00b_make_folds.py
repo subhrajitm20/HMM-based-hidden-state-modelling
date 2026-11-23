@@ -1,7 +1,7 @@
 """Step 0b (run once): frozen 5-fold CV assignment of the train issues.
 
-Development decisions are made by cross-validation inside train (docs/PROTOCOL.md §3).
-The folds are built from configs/splits.csv only (issue solve rates), so they never
+Model development is done by cross-validation inside train, with these folds.
+They are built from configs/splits.csv only (issue solve rates), so they never
 depend on parsing. Writes configs/folds.csv (committed). Refuses to overwrite.
 """
 import argparse

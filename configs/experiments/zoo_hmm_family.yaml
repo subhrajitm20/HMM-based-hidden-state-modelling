@@ -1,8 +1,8 @@
-# Checklist Phase 4, items 16 / 17b / 18 / 18b: latent-state models. CV ONLY.
+# Model comparison, part 2: latent-state models. CV only.
 # "alone" rows compare the sequence models with nothing else; "+behavior" rows are the
-# practical models. All unsupervised parts use all train runs (hmm_data: all, 7c);
+# practical models. All unsupervised parts use all train runs (hmm_data: all);
 # the class-conditional HMM's likelihood ratio is cross-fitted (it uses labels).
-# Report pooled AUROC and within-issue AUROC (dev_docs/13).
+# Look at both pooled and within-issue AUROC.
 name: zoo_hmm_family
 seeds: [0, 1, 2]
 models:
@@ -12,17 +12,17 @@ models:
   - {name: hmm_hist_all, type: feature_lr, groups: [hmm, hmm_hist], hmm: {K: 8}, hmm_data: all}
   - {name: hmm_hist+behavior_all, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
      hmm: {K: 8}, hmm_data: all}
-  # 16: class-conditional HMM (shared emissions, class-specific transitions)
+  # class-conditional HMM (shared emissions, class-specific transitions)
   - {name: cchmm, type: feature_lr, groups: [cchmm], hmm: {K: 8}, hmm_data: all}
   - {name: cchmm+behavior, type: feature_lr, groups: [cchmm, behavior, context],
      hmm: {K: 8}, hmm_data: all}
-  # 17b: HMM over a richer alphabet (symbol x repeat x new file x passed = 96)
+  # HMM over a richer alphabet (symbol x repeat x new file x passed = 96)
   - {name: rich_hmm_hist+behavior, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
      hmm: {K: 8, alphabet: rich}, hmm_data: all}
-  # 18: explicit-duration HMM (3 Coxian phases per state), started at the plain HMM
+  # explicit-duration HMM (3 Coxian phases per state), started at the plain HMM
   - {name: hsmm_hmm_hist+behavior, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
      hmm: {K: 8, n_phases: 3}, hmm_data: all}
-  # 18b: linear dynamical system (Kalman filter) on the 19-D step encoding
+  # linear dynamical system (Kalman filter) on the 19-D step encoding
   - {name: lds, type: feature_lr, groups: [lds], lds: {d: 4}, hmm_data: all}
   - {name: lds+behavior, type: feature_lr, groups: [lds, behavior, context], lds: {d: 4},
      hmm_data: all}

@@ -86,7 +86,7 @@ def test_tradeoff_hand_example():
 def test_rejects_leaky_predictions():
     pred = _pred()
     pred.loc[0, "n_steps"] = pred.loc[0, "t"]
-    with pytest.raises(ValueError, match="hard rule 3"):
+    with pytest.raises(ValueError, match="n_steps <= t"):
         compute_metrics(pred, n_boot=10)
 
 

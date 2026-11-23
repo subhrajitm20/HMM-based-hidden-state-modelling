@@ -43,7 +43,7 @@ if la == lb:
     raise SystemExit("A and B are the same predictions")
 pred = pd.concat([pa.assign(method=la), pb.assign(method=lb)], ignore_index=True)
 seen = training_repos(ROOT / cfg["split"]["file"])
-if mode == "cv":  # within-fold AUROC (dev_docs/10); repo cohorts meaningless in CV
+if mode == "cv":  # AUROC within folds; repo cohorts mean nothing in CV
     pred["fold"] = pred["instance_id"].map(load_folds(ROOT / cfg["split"]["folds_file"]))
     seen = None
 ec = cfg["eval"]

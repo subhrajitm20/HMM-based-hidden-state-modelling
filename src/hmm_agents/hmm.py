@@ -58,8 +58,8 @@ class CategoricalHMM:
     transmat_: np.ndarray | None = field(default=None, init=False)
     emissionprob_: np.ndarray | None = field(default=None, init=False)
     history_: list[float] = field(default_factory=list, init=False)
-    # final train log-lik per step and EM iterations of EVERY restart (to see how
-    # reliably EM finds the best optimum; dev_docs/07)
+    # final train log-lik per step and EM iterations of every restart, to see how
+    # often EM reaches the best optimum
     restart_ll_: list[float] = field(default_factory=list, init=False)
     restart_iters_: list[int] = field(default_factory=list, init=False)
 
@@ -255,14 +255,14 @@ class CategoricalHMM:
         m = cls(n_states=K, n_symbols=M)
         m.set_params(d["startprob"], d["transmat"], d["emissionprob"])
         m.history_ = d["history"].tolist()
-        if "restart_ll" in d:  # absent in models saved before 2026-11-19
+        if "restart_ll" in d:  # older saved models don't have it
             m.restart_ll_ = d["restart_ll"].tolist()
             m.restart_iters_ = d["restart_iters"].tolist()
         return m
 
 
 # ---------------------------------------------------------------------------
-# Explicit-duration HMM via phase-type (Coxian) state expansion (checklist 18)
+# Explicit-duration HMM: each state is expanded into Coxian phases
 # ---------------------------------------------------------------------------
 
 class PhaseHMM(CategoricalHMM):

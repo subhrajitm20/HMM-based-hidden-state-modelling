@@ -16,10 +16,10 @@ data:
   min_steps: 2          # drop runs with fewer parsed steps
 
 split:
-  file: configs/splits.csv   # FROZEN issue -> split table (scripts/00_make_splits.py, committed)
-  folds_file: configs/folds.csv   # FROZEN CV folds of train issues (scripts/00b_make_folds.py)
+  file: configs/splits.csv   # frozen issue -> split table (scripts/make_splits.py, committed)
+  folds_file: configs/folds.csv   # frozen CV folds of train issues (scripts/00b_make_folds.py)
   # The fractions below are used only to build that table and for the hash fallback
-  # of issues missing from it. Changing them does NOT reshuffle existing issues.
+  # of issues missing from it. Changing them does not reshuffle existing issues.
   test: 0.15
   val: 0.15
   hmm_frac_of_train: 0.5   # rest of train goes to clf_train
@@ -28,7 +28,7 @@ hmm:
   n_states_grid: [3, 4, 5, 6, 8]
   n_iter: 100
   tol: 1.0e-4
-  n_init: 10               # random restarts; 3 was not enough at K=8 (dev_docs/07)
+  n_init: 10               # random restarts; 3 was not enough at K=8
   pseudocount: 0.01
   max_train_runs: 8000     # cap for speed; null = use all hmm_train runs
   max_len: 150             # truncate very long runs for HMM training only
@@ -41,9 +41,9 @@ early:
 
 eval:                      # shared evaluation harness (src/hmm_agents/evaluate.py)
   n_boot: 1000             # issue-level bootstrap resamples for 95% CIs
-  primary_t: 10            # primary endpoint (docs/PROTOCOL.md §5); also the tuning criterion
+  primary_t: 10            # main comparison point; also what tuning optimises
   fixed_min_steps: 31      # "fixed" cohort: runs with n_steps >= this (alive at every t <= 30)
   stop_fracs: [0.05, 0.1, 0.2, 0.3, 0.5]
 
-cv:                        # development by cross-validation inside train (docs/PROTOCOL.md §3)
+cv:                        # development by cross-validation inside train
   n_folds: 5

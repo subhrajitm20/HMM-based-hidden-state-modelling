@@ -1,6 +1,6 @@
-# Checklist items 5 + 7: re-confirm the trap-history result (dev_docs/08) under
-# docs/PROTOCOL.md, against the plain sequence (n-gram) baseline as well.
-# Run --mode cv first (development). Run --mode val ONCE, after the CV result is in,
+# Re-check the trap-history result under the CV protocol, and compare it with the plain
+# n-gram baseline too.
+# Run --mode cv first (development). Run --mode val once, after the CV result is in,
 # with this file unchanged.
 name: confirm_trap_features
 claim: >-

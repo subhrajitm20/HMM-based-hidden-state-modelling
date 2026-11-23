@@ -1,6 +1,6 @@
-"""exp02: what the new latent-state models say (checklist 16, 18; dev_docs/14).
+"""exp02: what the class-conditional HMM and the HSMM say about the states.
 
-Fits, on ALL train runs (hmm_train + clf_train; never val/test), seed 0:
+Fits, on all train runs (hmm_train + clf_train; never val/test), seed 0:
   1. the plain K=8 HMM (cached),
   2. the class-conditional HMM (shared emissions, class-specific transitions), started at (1),
   3. the explicit-duration HMM (3 Coxian phases per state), started at (1).

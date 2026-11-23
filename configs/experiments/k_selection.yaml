@@ -1,0 +1,26 @@
+# Choosing the number of HMM states K by CV prediction and state stability, instead of
+# val likelihood. CV only. K=8 is the reference from zoo_classifiers / zoo_hmm_family
+# (same model spec, same cache); compare across experiments with scripts/compare.py.
+# One seed per K, since large K is slow (each EM step costs about K^2).
+name: k_selection
+seeds: [0]
+models:
+  - {name: behavior, type: feature_lr, groups: [behavior, context]}
+  - {name: hmm_hist+behavior_K4, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
+     hmm: {K: 4}, hmm_data: all}
+  - {name: hmm_hist+behavior_K6, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
+     hmm: {K: 6}, hmm_data: all}
+  - {name: hmm_hist+behavior_K8, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
+     hmm: {K: 8}, hmm_data: all}
+  - {name: hmm_hist+behavior_K10, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
+     hmm: {K: 10}, hmm_data: all}
+  - {name: hmm_hist+behavior_K12, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
+     hmm: {K: 12}, hmm_data: all}
+  - {name: hmm_hist+behavior_K16, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
+     hmm: {K: 16}, hmm_data: all}
+paired:
+  - [hmm_hist+behavior_K8, hmm_hist+behavior_K4]
+  - [hmm_hist+behavior_K8, hmm_hist+behavior_K6]
+  - [hmm_hist+behavior_K8, hmm_hist+behavior_K10]
+  - [hmm_hist+behavior_K8, hmm_hist+behavior_K12]
+  - [hmm_hist+behavior_K8, hmm_hist+behavior_K16]

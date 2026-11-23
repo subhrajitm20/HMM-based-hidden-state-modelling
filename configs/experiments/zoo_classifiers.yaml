@@ -1,8 +1,8 @@
-# Checklist Phase 4, items 15 / 15b / 17: classifier and simple-sequence models. CV ONLY.
+# Model comparison, part 1: other classifiers and simple sequence models. CV only.
 # Same features as the baselines; what changes is the classifier (trees), the way t is
 # handled (one landmark model over all t), or the sequence model (class-conditional
-# Markov chains, cross-fitted). References: behavior, ngram+behavior, hmm_hist+behavior_all
-# (the 7c winner). Report pooled AND within-issue AUROC (dev_docs/13).
+# Markov chains, cross-fitted). References: behavior, ngram+behavior, hmm_hist+behavior_all.
+# Look at both pooled and within-issue AUROC.
 name: zoo_classifiers
 seeds: [0, 1, 2]   # only HMM-based models are stochastic; the rest run once
 models:
@@ -10,18 +10,18 @@ models:
   - {name: ngram+behavior, type: feature_lr, groups: [ngram, behavior, context]}
   - {name: hmm_hist+behavior_all, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
      hmm: {K: 8}, hmm_data: all}
-  # 15: gradient-boosted trees
+  # gradient-boosted trees
   - {name: hgb_ngram+behavior, type: feature_lr, groups: [ngram, behavior, context],
      classifier: hgb}
   - {name: hgb_hmm_hist+ngram+behavior, type: feature_lr,
      groups: [hmm, hmm_hist, ngram, behavior, context], hmm: {K: 8}, hmm_data: all,
      classifier: hgb}
-  # 17: one landmark model over all t (discrete-time survival-style)
+  # one landmark model over all t (discrete-time survival-style)
   - {name: landmark_ngram+behavior, type: feature_lr, groups: [ngram, behavior, context],
      landmark: true}
   - {name: landmark_hgb_ngram+behavior, type: feature_lr, groups: [ngram, behavior, context],
      landmark: true, classifier: hgb}
-  # 15b: class-conditional Markov chains (cross-fitted log-likelihood ratio)
+  # class-conditional Markov chains (cross-fitted log-likelihood ratio)
   - {name: markov1, type: feature_lr, groups: [markov], scorers: {markov: {order: 1}}}
   - {name: markov2, type: feature_lr, groups: [markov], scorers: {markov: {order: 2}}}
   - {name: markov1+behavior, type: feature_lr, groups: [markov, behavior, context],

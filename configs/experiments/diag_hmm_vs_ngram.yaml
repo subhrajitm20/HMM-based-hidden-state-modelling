@@ -1,5 +1,5 @@
-# Checklist item 7b: diagnostics, CV ONLY (development; no val run planned for this file).
-# Questions (dev_docs/10 §4):
+# HMM vs n-gram diagnostics. CV only (no val run planned for this file).
+# Questions:
 #  Q1 Is the n-gram's tie/edge over the HMM a data-budget effect?
 #     ngram+behavior trained on clf_train only = the same LR data as the HMM models.
 #  Q2 Does the HMM add anything ON TOP of n-grams?  hmm_hist+ngram+behavior.

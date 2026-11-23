@@ -1,14 +1,15 @@
-"""Experiment runner: the one place models are trained and scored (docs/PROTOCOL.md).
+"""Experiment runner: the one place where models are trained and scored.
 
-    mode "cv"   5-fold CV inside train (hmm_train + clf_train), frozen folds; all
-                development decisions are made here (§3)
-    mode "val"  fit on all train, score val; needs a pre-declared `claim`; logged (§4)
-    mode "test" same on test; needs final=True; logged (§6)
+    mode "cv"   5-fold CV inside train (hmm_train + clf_train) with the saved folds.
+                All development decisions are made here.
+    mode "val"  fit on all of train, score val. Needs a `claim` written in the
+                experiment file beforehand, and every run is logged.
+    mode "test" the same on test. Needs final=True and is logged.
 
-Every model gets the same train runs (§2), only ever sees prefix_view(runs, t) at
-prediction time, and must pass the prefix-invariance / batch-independence check
-(§7). Stochastic models are repeated over the experiment's seeds; model `grid`s are
-tuned in CV (<= 20 configs) and the choice reused in val/test (§3). Fitted val/test
+Every model gets the same training runs, only sees prefix_view(runs, t) when
+predicting, and has to pass the check that later steps don't change its predictions.
+Models that depend on the seed are run once per seed. A model's `grid` (at most 20
+configs) is tuned in CV and the chosen config is reused in val/test. Fitted val/test
 models are saved. Output: results/<experiment>/<mode>/ with predictions, metrics,
 paired comparisons, seed summary, tuning, models/, provenance.
 """
@@ -38,7 +39,7 @@ MODES = ("cv", "val", "test")
 
 
 # ---------------------------------------------------------------------------
-# Leakage / causality check (§7)
+# Leakage check
 # ---------------------------------------------------------------------------
 
 def check_prefix_invariance(model: FailurePredictor, runs: pd.DataFrame, t: int,
@@ -74,7 +75,7 @@ def check_prefix_invariance(model: FailurePredictor, runs: pd.DataFrame, t: int,
 
 
 # ---------------------------------------------------------------------------
-# Provenance (§8)
+# Provenance
 # ---------------------------------------------------------------------------
 
 def _sha(path: Path) -> str:
@@ -114,7 +115,7 @@ def _log_access(mode: str, exp: dict, prov: dict, cfg: dict) -> None:
 # Running
 # ---------------------------------------------------------------------------
 
-MAX_GRID = 20  # docs/PROTOCOL.md §3: at most 20 configurations per model family
+MAX_GRID = 20  # max configurations per model family
 
 
 def _predict_rows(model, runs, t, method: str) -> pd.DataFrame:
@@ -206,10 +207,10 @@ def run_experiment(exp: dict, cfg: dict, mode: str, final: bool = False,
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
     if mode == "test" and not final:
-        raise SystemExit("Refusing to score test without final=True (docs/PROTOCOL.md §6).")
+        raise SystemExit("Refusing to score test without final=True.")
     if mode in ("val", "test") and not exp.get("claim"):
         raise SystemExit("val/test runs need a pre-declared `claim` in the experiment file "
-                         "(docs/PROTOCOL.md §4).")
+                         "before looking at the results.")
     clear_feature_cache()
     prefixes = exp.get("prefixes", cfg["early"]["prefixes"])
     seeds = list(exp.get("seeds", [cfg["seed"]]))
@@ -299,7 +300,7 @@ def run_experiment(exp: dict, cfg: dict, mode: str, final: bool = False,
         print(f"\nTuning choices -> {tuning_file}")
 
     pred = pd.concat(preds, ignore_index=True)
-    if mode == "cv":  # within-fold AUROC / trade-off (dev_docs/10)
+    if mode == "cv":  # AUROC and trade-off are computed within folds
         pred["fold"] = pred["instance_id"].map(folds_map)
     pred.to_parquet(out / "predictions.parquet", index=False)
     if coefs:

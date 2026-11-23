@@ -1,6 +1,6 @@
 """Step 0 (run once): build the frozen issue -> split table.
 
-Reads only metadata (instance_id, target) of ALL 12 raw shards -- no trajectory
+Reads only metadata (instance_id, target) of all 12 raw shards -- no trajectory
 parsing -- so the assignment cannot depend on parser rules, min_steps, or which
 shards a config uses. Writes configs/splits.csv, which is committed to git.
 
@@ -26,7 +26,7 @@ sc = cfg["split"]
 out = ROOT / sc["file"]
 if out.exists() and not args.force:
     raise SystemExit(f"{out} already exists. Splits are frozen; pass --force only if you "
-                     "really mean to reshuffle (see dev_docs/04_frozen_splits.md).")
+                     "really mean to reshuffle. It invalidates every saved model and result.")
 
 raw = sorted((cfg["paths"]["raw"] / "data").glob("train-*.parquet"))
 if len(raw) != N_SHARDS:

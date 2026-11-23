@@ -17,8 +17,8 @@ Actions:
     idle     do no work: echo/printf of plain text, sleep/wait, trying to end the session
     other    everything else (env setup, curl/wget, hallucinated tools, code typed into bash)
 
-Rules are deliberately simple and easy to edit. Every rule change must come with a
-test in tests/test_parsing.py. History and rationale: dev_docs/02_parser_revamp.md.
+The rules are kept simple on purpose so they are easy to change. Each one has a test
+in tests/test_parsing.py.
 """
 from __future__ import annotations
 

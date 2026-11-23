@@ -62,7 +62,7 @@ def test_feature_lr_with_hmm(tmp_path, monkeypatch):
 
 
 def test_feature_lr_hmm_data_all(tmp_path, monkeypatch):
-    """hmm_data='all': HMM and LR both use every train run (checklist 7c)."""
+    """hmm_data='all': HMM and LR both use every train run."""
     clear_feature_cache()
     import hmm_agents.models.feature_lr as fl
     monkeypatch.setattr(fl, "ROOT", tmp_path)
@@ -142,7 +142,7 @@ def test_trigram_features_and_selection():
     assert len(mod.coefficients()) == sum(len(mod.columns(t)) for t in (5, 10))
 
 
-# ---- readiness additions (dev_docs/11) ---------------------------------------------
+# ---- seeds, grids, holdout and saving ---------------------------------------------
 
 def test_group_holdout_is_by_issue():
     from hmm_agents.models import group_holdout

@@ -7,9 +7,7 @@ venv/
 .pytest_cache/
 .ipynb_checkpoints/
 
-# Data and generated artifacts (reproducible from scripts)
-/data/raw/
-/data/processed/
+# Generated files (rebuilt by the scripts)
 /models/
 /results/
 !/results/.gitkeep
@@ -22,3 +20,11 @@ Thumbs.db
 
 # Private notes (not for the repo)
 /personal_notes.md
+
+# Working notes and assistant files (kept locally, not part of the repo)
+CLAUDE.md
+.claude/
+/docs/
+/dev_docs/
+/data/
+/logs/run/

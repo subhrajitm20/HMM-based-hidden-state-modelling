@@ -5,19 +5,19 @@ Input is a predictions table, one row per (method, run, t):
     method, run_id, instance_id, t, p_fail, fail, n_steps
 
 where p_fail = predicted P(run fails | first t steps), fail = true outcome, and only
-runs with n_steps > t appear (hard rule 3). Any model that can fill this table can
+runs with n_steps > t appear. Any model that can fill this table can
 be evaluated and compared; nothing here knows what the model is.
 
 Metrics per (method, t, cohort), each with an issue-level bootstrap 95% CI:
     auroc           P(a failing run is ranked riskier than a successful one)
-    auprc_success   average precision with SUCCESS as the positive class, scored by
+    auprc_success   average precision with success as the positive class, scored by
                     1 - p_fail (chance level = success rate, so it is informative)
     brier           mean squared error of p_fail (calibration + sharpness); compare
                     with brier_prior = fail_rate * (1 - fail_rate), the score of always
                     predicting the base rate
 plus auprc_fail (point estimate) for continuity with older results.
 
-The bootstrap resamples ISSUES (all runs of an issue together), because runs of
+The bootstrap resamples issues (all runs of an issue together), because runs of
 the same issue are strongly correlated. `paired_diff` uses the same resamples for
 two methods, so the CI is on their difference, which is much tighter than
 comparing two separate CIs.
@@ -30,7 +30,7 @@ Cohorts:
     agent=<name> per acting model, if predictions carry an optional model_name column
     seen_repo / unseen_repo
                  alive runs whose repository does / doesn't appear in the training
-                 splits (measures repository leakage, dev_docs/04)
+                 splits (to check for repository leakage)
 
 `tradeoff` answers the deployment question: if we stop the riskiest q% of runs still
 going at t, how many of them were failing, what share of successful runs do we
@@ -78,10 +78,10 @@ def weighted_auroc(score: np.ndarray, y: np.ndarray, W: np.ndarray,
                    strata: np.ndarray | None = None) -> np.ndarray:
     """AUROC (ties count 1/2, as in sklearn) for each row of weights W (B x n).
 
-    strata: if given (CV fold of each row), only pairs WITHIN the same stratum are
+    strata: if given (CV fold of each row), only pairs within the same stratum are
     compared. Needed for pooled out-of-fold predictions: each fold's model has its own
     intercept, which is anti-correlated with the held-out fold's fail rate, and pooling
-    across folds then biases AUROC downward (dev_docs/10)."""
+    across folds then biases AUROC downward."""
     W = np.atleast_2d(W)
     if strata is None:
         num, den = _auroc_num_den(score, y, W)
@@ -97,7 +97,7 @@ def weighted_auroc(score: np.ndarray, y: np.ndarray, W: np.ndarray,
 
 def weighted_auroc_within(score: np.ndarray, y: np.ndarray, W: np.ndarray,
                            groups: np.ndarray) -> np.ndarray:
-    """AUROC over pairs of runs from the SAME group only (vectorised; groups = issue).
+    """AUROC over pairs of runs from the same group only (vectorised; groups = issue).
 
     Within-issue AUROC asks "does the model rank the failing runs of an issue above its
     successful runs?", i.e. run-level signal with issue difficulty factored out. Pooled
@@ -207,7 +207,7 @@ def add_cohorts(pred: pd.DataFrame, fixed_min_steps: int,
     if seen_repos is not None:
         seen = pred["instance_id"].map(repo_of).isin(seen_repos)
         parts += [pred[seen].assign(cohort="seen_repo"), pred[~seen].assign(cohort="unseen_repo")]
-    if "model_name" in pred.columns:  # optional column: per acting model (scope, §9)
+    if "model_name" in pred.columns:  # optional column: one cohort per acting model
         parts += [g.assign(cohort=f"agent={m}") for m, g in pred.groupby("model_name")]
     return pd.concat(parts, ignore_index=True)
 
@@ -310,7 +310,7 @@ ORACLE_METHOD = "oracle:issue_difficulty"
 
 
 def issue_difficulty_oracle(pred: pd.DataFrame) -> pd.DataFrame:
-    """Reference, NOT a model: p_fail = the issue's fail rate over all its runs in the
+    """Reference, not a model: p_fail = the issue's fail rate over all its runs in the
     table (it uses held-out labels). Constant within an issue, so its within-issue AUROC
     is exactly 0.5; its pooled AUROC shows how much of a pooled score issue difficulty
     alone can explain. Slightly optimistic: each run's own label is in its issue's rate."""
@@ -326,7 +326,7 @@ def check_predictions(pred: pd.DataFrame) -> None:
     if missing:
         raise ValueError(f"predictions missing columns {sorted(missing)}")
     if (pred["n_steps"] <= pred["t"]).any():
-        raise ValueError("predictions include runs with n_steps <= t (hard rule 3)")
+        raise ValueError("predictions include runs with n_steps <= t")
     if pred.duplicated(["method", "run_id", "t"]).any():
         raise ValueError("duplicate (method, run_id, t) rows")
     if not pred["p_fail"].between(0, 1).all():
