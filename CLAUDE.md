@@ -59,7 +59,9 @@ src/hmm_agents/
   encoding.py               shared per-step numeric encoder (19-D) for sequence models
   models/                   FailurePredictor contract (base.py), registry, FeatureLR (all
                             current models: LR/trees, per-t/landmark, feature groups incl.
-                            HMM variants, LDS); generative.py = cross-fitted Markov / class-HMM
+                            HMM variants, LDS); generative.py = cross-fitted Markov / class-HMM;
+                            neural.py = GRU / MLP, optionally fed HMM + Kalman filter beliefs
+                            (torch, optional dependency; dev_docs/15)
   runner.py                 protocol runner: cv / val / test, leakage check, provenance
   evaluate.py               model-agnostic harness: predictions table -> metrics with
                             issue-bootstrap CIs, cohorts, paired diffs, stopping trade-off
@@ -76,7 +78,9 @@ scripts/compare.py          paired comparison of any two <exp_dir>:<method>
 scripts/validate_parser.py  writes docs/parser_validation.md (20-run sheet to check by hand)
 scripts/experiments/        one-off experiments (expNN_*.py), output to results/experiments/
 tests/                      pytest; HMM checked against brute force and hmmlearn; parser cases
-dev_docs/                   numbered design log (00 intro, 01 setup, 02 parser, 03 first run, 04 frozen splits, 05 baseline, 06 eval harness, 07 calibration + restarts, 08 trap history, 09 model interface + runner, 10 CV confirmation, 11 readiness, 12 HMM vs n-gram, 13 within-issue AUROC, 14 model zoo, …)
+dev_docs/                   numbered design log (00 intro, 01 setup, 02 parser, 03 first run, 04 frozen splits, 05 baseline, 06 eval harness, 07 calibration + restarts, 08 trap history, 09 model interface + runner, 10 CV confirmation, 11 readiness, 12 HMM vs n-gram, 13 within-issue AUROC, 14 model zoo, 15 neural models, …)
+docs/EXPERIMENT_LOG.md      index of every experiment run + outcome (add a row for each run)
+logs/experiment_runs.log    written by the runner: one line per scored run (committed)
 data/ models/ results/      generated, git-ignored; experiments in results/<exp>/<split>/
 ```
 
@@ -210,6 +214,9 @@ the leakage check (`dev_docs/09`). Sequence models use the shared step encoder
 depends on the seed; add `seeds:` and optional `grid:` (≤ 20 configs, tuned in CV, reused in
 val/test). How-to and the design note on categorical observations for Kalman/SLDS:
 `dev_docs/11`.
+
+**Log every experiment** you run (including inconclusive ones) as a row in
+`docs/EXPERIMENT_LOG.md`: question, outcome, and the `dev_docs` entry with the details.
 
 Any model writes a predictions table `method, run_id, instance_id, t, p_fail, fail,
 n_steps` (only runs with n_steps > t) to `results/<exp>/<split>/predictions.parquet`;

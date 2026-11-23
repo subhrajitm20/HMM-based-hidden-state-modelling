@@ -1,0 +1,40 @@
+# Checklist Phase 4, item 19 (first part): small neural sequence models. CV ONLY.
+# dev_docs/15. Model: models/neural.py (type: neural).
+# Questions (fixed before running):
+#  Q1 Does a neural network do better when it is also given the probabilistic filters'
+#     beliefs?  gru vs gru+hmm+lds  (and the ablations gru+hmm, gru+lds: which one helps)
+#  Q2 Does the GRU beat the reference baselines?  gru vs ngram+behavior, hmm_hist+behavior_all
+#  Q3 Does recurrence (step order) matter, or is a plain feed-forward net on prefix
+#     averages enough?  mlp vs gru
+#  Q4 With the same probabilistic inputs, does a GRU beat a logistic regression?
+#     hmm_hist+lds+behavior_all vs gru+hmm+lds ; and does the Kalman filter add to the HMM in
+#     the LR?  hmm_hist+behavior_all vs hmm_hist+lds+behavior_all
+# Neural settings are fixed (no grid): hidden 32, dropout 0.1, AdamW lr 2e-3, early stopping
+# on a 10% issue-grouped holdout. All unsupervised parts (HMM K=8, LDS d=4) use all train
+# runs of the fold and are shared through the model cache.
+# Report pooled AND within-issue AUROC (dev_docs/13).
+name: zoo_neural
+seeds: [0, 1, 2]
+models:
+  # references (feature + logistic regression)
+  - {name: behavior, type: feature_lr, groups: [behavior, context]}
+  - {name: ngram+behavior, type: feature_lr, groups: [ngram, behavior, context]}
+  - {name: hmm_hist+behavior_all, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
+     hmm: {K: 8}, hmm_data: all}
+  - {name: hmm_hist+lds+behavior_all, type: feature_lr,
+     groups: [hmm, hmm_hist, lds, behavior, context], hmm: {K: 8}, lds: {d: 4}, hmm_data: all}
+  # neural
+  - {name: mlp, type: neural, arch: mlp}
+  - {name: gru, type: neural, arch: gru}
+  - {name: gru+hmm, type: neural, arch: gru, inputs: [hmm], hmm: {K: 8}}
+  - {name: gru+lds, type: neural, arch: gru, inputs: [lds], lds: {d: 4}}
+  - {name: gru+hmm+lds, type: neural, arch: gru, inputs: [hmm, lds], hmm: {K: 8}, lds: {d: 4}}
+paired:
+  - [gru, gru+hmm+lds]                                  # Q1 (the main question)
+  - [gru, gru+hmm]                                      # Q1 ablation
+  - [gru, gru+lds]                                      # Q1 ablation
+  - [ngram+behavior, gru]                               # Q2
+  - [hmm_hist+behavior_all, gru]                        # Q2
+  - [mlp, gru]                                          # Q3
+  - [hmm_hist+lds+behavior_all, gru+hmm+lds]            # Q4
+  - [hmm_hist+behavior_all, hmm_hist+lds+behavior_all]  # Q4

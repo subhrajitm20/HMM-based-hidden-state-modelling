@@ -110,6 +110,32 @@ def _log_access(mode: str, exp: dict, prov: dict, cfg: dict) -> None:
                 f"\tclaim={exp.get('claim', '')!r}\n")
 
 
+RUN_LOG = "experiment_runs.log"
+
+
+def _log_run(exp: dict, mode: str, prov: dict, metrics: pd.DataFrame, cfg: dict,
+             out: Path) -> None:
+    """Append one line per scored run (cv / val / test / rescoring) to
+    logs/experiment_runs.log: who, when, commit, and every method's alive-cohort pooled and
+    within-issue AUROC at the primary t (seeds averaged). The human-readable record with
+    interpretation is docs/EXPERIMENT_LOG.md; this file guarantees no run goes unrecorded."""
+    t = cfg["eval"].get("primary_t", 10)
+    m = metrics[(metrics["cohort"] == "alive") & (metrics["t"] == t)
+                & ~metrics["method"].str.startswith("oracle:")]
+    m = m.assign(base=m["method"].str.rsplit("@s", n=1).str[0])
+    summ = m.groupby("base", sort=False)[["auroc", "auroc_wi"]].mean()
+    cells = "; ".join(f"{b} {r.auroc:.3f}/{r.auroc_wi:.3f}" for b, r in summ.iterrows())
+    logs = Path(cfg["paths"].get("logs", ROOT / "logs"))
+    logs.mkdir(parents=True, exist_ok=True)
+    kind = f"{mode}+rescore" if "rescored_at" in prov else mode
+    with open(logs / RUN_LOG, "a", encoding="utf-8") as f:
+        f.write(f"{datetime.datetime.now().isoformat(timespec='seconds')}\t{getpass.getuser()}"
+                f"\texp={exp.get('name')}\tmode={kind}"
+                f"\tcommit={prov.get('git_commit', '?')}{'+dirty' if prov.get('git_dirty') else ''}"
+                f"\tout={out.relative_to(ROOT) if out.is_relative_to(ROOT) else out}"
+                f"\tAUROC/within-issue @t={t}: {cells}\n")
+
+
 # ---------------------------------------------------------------------------
 # Running
 # ---------------------------------------------------------------------------
@@ -338,6 +364,7 @@ def score_predictions(pred, exp, cfg, mode, out, n_boot, prov=None, configs=None
         yaml.safe_dump({"experiment": exp_clean, "mode": mode, "provenance": prov,
                         "models": configs, "prefixes": prefixes, "n_boot": n_boot,
                         "leakage_check": "passed"}, f, sort_keys=False)
+    _log_run(exp_clean, mode, prov or {}, metrics, cfg, out)
     print_report(metrics, trade, paired)
     if summary is not None:
         print("\nAcross seeds (alive cohort; mean [min, max]):")

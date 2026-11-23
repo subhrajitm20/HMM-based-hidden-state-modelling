@@ -117,7 +117,9 @@ explains. Non-deep-learning models first.
 - [ ] **18.** HSMM / sticky HDP-HMM (explicit dwell times, K learned from the data)
 - [ ] **18b.** Linear dynamical system / Kalman filter on the step encoder (course
       material; expected weaker on categorical data, `dev_docs/11` §4). Optional: SLDS
-- [ ] **19.** GRU (black-box accuracy ceiling); neural HMM (hybrid)
+- [~] **19.** GRU (black-box accuracy ceiling); neural HMM (hybrid). GRU, MLP control and
+      GRU + HMM/Kalman inputs implemented (`models/neural.py`, `dev_docs/15`); `zoo_neural`
+      CV run in progress. Neural HMM not started
 - [ ] **19b.** Write-up of the comparison: one table (pooled, within-issue, trade-off,
       interpretability) plus figures
 

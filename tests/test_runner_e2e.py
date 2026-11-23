@@ -95,7 +95,10 @@ def test_runner_end_to_end(tmp_path, monkeypatch):
     conf = yaml.safe_load((cv / "config.yaml").read_text())
     assert conf["leakage_check"] == "passed" and "runs_parquet_sha" in conf["provenance"]
     assert (cv / "auroc_vs_t.png").exists()
-    assert not (tmp_path / "logs").exists()  # CV is not logged
+    assert not (tmp_path / "logs" / "val_runs.log").exists()  # CV is not a val access
+    runlog = (tmp_path / "logs" / "experiment_runs.log").read_text().splitlines()
+    assert len(runlog) == 1 and "exp=e2e" in runlog[0] and "mode=cv" in runlog[0]
+    assert "hmm_hist " in runlog[0] and "@s" not in runlog[0]  # seeds averaged
 
     # --- val: reuses the tuned C, saves models that reproduce their predictions, is logged
     val = run_experiment(copy.deepcopy(EXP), cfg, "val")

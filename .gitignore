@@ -22,3 +22,9 @@ Thumbs.db
 
 # Private notes (not for the repo)
 /personal_notes.md
+
+# Machine-local setup (paths into another checkout; local torch install)
+/configs/local.yaml
+/localpy.sh
+/localpy.ps1
+/.deps/

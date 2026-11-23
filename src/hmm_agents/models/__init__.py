@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from .base import FailurePredictor, group_holdout, prefix_view
 from .feature_lr import FeatureLR
+from .neural import NeuralSeq  # torch is imported lazily; only needed to fit
 
 REGISTRY: dict[str, type[FailurePredictor]] = {
     "feature_lr": FeatureLR,
+    "neural": NeuralSeq,
 }
 
 
@@ -17,4 +19,4 @@ def build_model(spec: dict, seed: int = 0) -> FailurePredictor:
     return REGISTRY[kind](**spec, seed=seed)
 
 
-__all__ = ["FailurePredictor", "group_holdout", "prefix_view", "build_model", "REGISTRY", "FeatureLR"]
+__all__ = ["FailurePredictor", "group_holdout", "prefix_view", "build_model", "REGISTRY", "FeatureLR", "NeuralSeq"]
