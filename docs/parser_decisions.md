@@ -56,6 +56,13 @@ the script prints on purpose.
 - **pypistats**: marked as `inspect`, adopted as `test`. Running the project's
   program to see its behaviour is the same kind of step as `python reproduce.py`.
 
+## Round 2 (2026-11-21)
+
+Sheet: `docs/parser_validation.md` (20 different runs from shard 0, seed 1, 427
+steps), labelled with the round-1 rules. Reviewed by hand and judged almost
+entirely correct; no rows were marked, so no rule changes. An exact error count
+for the report is still to be recorded.
+
 ### Standing definitions
 
 - **action** = what kind of command was issued (`inspect` look, `edit` change
