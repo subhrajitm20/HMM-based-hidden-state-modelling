@@ -17,6 +17,7 @@ from __future__ import annotations
 import datetime
 import getpass
 import hashlib
+import json
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -188,6 +189,34 @@ def _cv_predictions(spec, train, folds, prefixes, seed, method) -> tuple[list, d
     return preds, config
 
 
+def _code_sha() -> str:
+    """Hash of every source file of the package: any code change invalidates checkpoints."""
+    h = hashlib.sha256()
+    for f in sorted((ROOT / "src" / "hmm_agents").rglob("*.py")):
+        h.update(f.read_bytes())
+    return h.hexdigest()[:12]
+
+
+def _cv_predictions_ckpt(spec, train, folds, prefixes, seed, method, ckpt_dir: Path,
+                         data_key: str) -> tuple[list, dict]:
+    """_cv_predictions with a per-(model, seed) checkpoint: finished CV predictions are saved
+    in <out>/checkpoints/ and reused if the spec, seed, prefixes, data and code are all
+    unchanged, so an interrupted run resumes instead of refitting every model."""
+    key = hashlib.sha256(json.dumps({"spec": spec, "seed": seed, "prefixes": list(prefixes),
+                                     "method": method, "data": data_key},
+                                    sort_keys=True, default=str).encode()).hexdigest()[:16]
+    stem = ckpt_dir / f"{method.replace('/', '_')}__{key}"
+    pq, js = stem.with_suffix(".parquet"), stem.with_suffix(".json")
+    if pq.exists() and js.exists():
+        print(f"   [{method}] loaded checkpoint {pq.name}")
+        return [pd.read_parquet(pq)], json.loads(js.read_text())
+    preds, config = _cv_predictions(spec, train, folds, prefixes, seed, method)
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    pd.concat(preds, ignore_index=True).to_parquet(pq, index=False)
+    js.write_text(json.dumps(config, default=str))
+    return preds, config
+
+
 def _primary_score(preds: list[pd.DataFrame], folds_map: pd.Series, t: int) -> float:
     """Within-fold AUROC at the primary prefix (alive cohort): the tuning criterion."""
     p = pd.concat(preds, ignore_index=True)
@@ -250,6 +279,8 @@ def run_experiment(exp: dict, cfg: dict, mode: str, final: bool = False,
     out = cfg["paths"]["results"] / exp["name"] / mode
     out.mkdir(parents=True, exist_ok=True)
     tuning_file = cfg["paths"]["results"] / exp["name"] / "cv" / "tuning.yaml"
+    ckpt_dir = out / "checkpoints"
+    data_key = f"{prov['runs_parquet_sha']}:{prov['folds_sha']}:{_code_sha()}"
     chosen: dict[str, dict] = {}
     if mode != "cv" and any("grid" in m for m in exp["models"]):
         if not tuning_file.exists():
@@ -276,8 +307,10 @@ def run_experiment(exp: dict, cfg: dict, mode: str, final: bool = False,
                 scored = []
                 for params in expand_grid(grid):
                     print(f"   config {params}")
-                    p_, c_ = _cv_predictions({**base, **params}, train, folds, prefixes,
-                                             model_seeds[0], _method_name(name, model_seeds[0], multi[name]))
+                    p_, c_ = _cv_predictions_ckpt({**base, **params}, train, folds, prefixes,
+                                                  model_seeds[0],
+                                                  _method_name(name, model_seeds[0], multi[name]),
+                                                  ckpt_dir, data_key)
                     score = _primary_score(p_, folds_map, primary_t)
                     scored.append((score, params, p_, c_))
                     tuning_rows.append({"model": name, **{f"param_{k}": v for k, v in params.items()},
@@ -294,7 +327,8 @@ def run_experiment(exp: dict, cfg: dict, mode: str, final: bool = False,
                 rest = model_seeds
             for s in rest:
                 m = _method_name(name, s, multi[name])
-                p_, c_ = _cv_predictions(base, train, folds, prefixes, s, m)
+                p_, c_ = _cv_predictions_ckpt(base, train, folds, prefixes, s, m, ckpt_dir,
+                                              data_key)
                 preds += p_
                 configs[m] = c_
         else:
@@ -311,8 +345,9 @@ def run_experiment(exp: dict, cfg: dict, mode: str, final: bool = False,
                 for t in prefixes:
                     check_prefix_invariance(model, held, t, seed=s)
                 preds += [_predict_rows(model, held, t, m) for t in prefixes]
-                if hasattr(model, "coefficients"):
-                    coefs.append(model.coefficients().assign(method=m))
+                c = model.coefficients() if hasattr(model, "coefficients") else None
+                if c is not None:
+                    coefs.append(c.assign(method=m))
                 model.save(out / "models" / f"{m}.pkl")
                 configs[m] = model.get_config()
                 print(f"   [{m}] fit on {len(train):,} train runs, scored {len(held):,} {mode} "
@@ -328,6 +363,15 @@ def run_experiment(exp: dict, cfg: dict, mode: str, final: bool = False,
     if mode == "cv":  # within-fold AUROC / trade-off (dev_docs/10)
         pred["fold"] = pred["instance_id"].map(folds_map)
     pred.to_parquet(out / "predictions.parquet", index=False)
+    if ckpt_dir.exists():
+        # keep every fitted config (incl. non-winning grid configs) for analysis, e.g.
+        # AUROC vs K with CIs; renamed so it is never reused as a resume checkpoint
+        done = out / "all_fits"
+        if done.exists():
+            for f in done.iterdir():
+                f.unlink()
+            done.rmdir()
+        ckpt_dir.rename(done)
     if coefs:
         pd.concat(coefs, ignore_index=True).to_csv(out / "coefficients.csv", index=False)
     exp_run = {**exp, "_expanded_pairs": _expand_pairs(exp.get("paired"), multi, seeds)}

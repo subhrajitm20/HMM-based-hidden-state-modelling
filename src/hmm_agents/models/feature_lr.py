@@ -128,6 +128,23 @@ def _hmm_cache_key(issues: list[str], settings: dict, seed: int) -> str:
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
 
+def hmm_cache_path(runs: pd.DataFrame, settings: dict, seed: int,
+                   cache_dir: Path | None = None) -> Path:
+    """Where fit_or_load_hmm caches the HMM for these runs / settings / seed."""
+    s = {**HMM_DEFAULTS, **HMM_VARIANT_DEFAULTS, **settings}
+    fit_settings = {k: v for k, v in s.items()
+                    if k != "path" and not (k in HMM_VARIANT_DEFAULTS and v == HMM_VARIANT_DEFAULTS[k])}
+    key = _hmm_cache_key(list(runs["instance_id"].unique()), fit_settings, seed)
+    return (cache_dir or ROOT / "models" / "cache") / f"hmm_{key}.npz"
+
+
+def lds_cache_path(runs: pd.DataFrame, settings: dict, seed: int,
+                   cache_dir: Path | None = None) -> Path:
+    s = {**LDS_DEFAULTS, **settings}
+    key = _hmm_cache_key(list(runs["instance_id"].unique()), {"lds": s}, seed)
+    return (cache_dir or ROOT / "models" / "cache") / f"lds_{key}.pkl"
+
+
 def fit_or_load_hmm(runs: pd.DataFrame, settings: dict, seed: int,
                     cache_dir: Path | None = None) -> CategoricalHMM:
     """Fit a CategoricalHMM on `runs` exactly as 03_train_hmm.py does (sample
@@ -137,10 +154,7 @@ def fit_or_load_hmm(runs: pd.DataFrame, settings: dict, seed: int,
     if s.get("path"):
         return cls.load(ROOT / s["path"])
     cache_dir = cache_dir or ROOT / "models" / "cache"
-    fit_settings = {k: v for k, v in s.items()
-                    if k != "path" and not (k in HMM_VARIANT_DEFAULTS and v == HMM_VARIANT_DEFAULTS[k])}
-    key = _hmm_cache_key(list(runs["instance_id"].unique()), fit_settings, seed)
-    path = cache_dir / f"hmm_{key}.npz"
+    path = hmm_cache_path(runs, settings, seed, cache_dir)
     if path.exists():
         return cls.load(path)
     train = runs
@@ -167,8 +181,7 @@ def fit_or_load_lds(runs: pd.DataFrame, settings: dict, seed: int,
                     cache_dir: Path | None = None) -> GaussianLDS:
     s = {**LDS_DEFAULTS, **settings}
     cache_dir = cache_dir or ROOT / "models" / "cache"
-    key = _hmm_cache_key(list(runs["instance_id"].unique()), {"lds": s}, seed)
-    path = cache_dir / f"lds_{key}.pkl"
+    path = lds_cache_path(runs, settings, seed, cache_dir)
     if path.exists():
         with open(path, "rb") as f:
             return pickle.load(f)
@@ -384,9 +397,10 @@ class FeatureLR(FailurePredictor):
             return self.landmark_clf_.predict_proba(self._with_t(Xn, t))[:, 1]
         return clf.predict_proba(Xn)[:, 1]
 
-    def coefficients(self) -> pd.DataFrame:
+    def coefficients(self) -> pd.DataFrame | None:
+        """Per-t LR coefficients; None for trees / landmark models (nothing comparable)."""
         if self.classifier != "lr" or self.landmark:
-            raise ValueError("coefficients() is for per-t logistic regression only")
+            return None
         return pd.concat([pd.DataFrame({"method": self.name, "t": t, "feature": self.columns(t),
                                         "coef": clf.coef_[0]})
                           for t, (_, clf) in self.per_t_.items()], ignore_index=True)

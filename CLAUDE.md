@@ -85,7 +85,7 @@ data/ models/ results/      generated, git-ignored; experiments in results/<exp>
 ```
 
 Run things with `.venv/bin/python` (Python 3.14 venv, package installed with `pip install -e .`).
-`pytest` runs 112 tests in about 10 s. `02_preprocess.py` on all shards takes about 2 min.
+`pytest` runs 113 tests in about 10 s. `02_preprocess.py` on all shards takes about 2 min.
 
 ## Vocabulary
 
@@ -228,6 +228,15 @@ FeatureLR default is `class_weight: null` (calibrated), dev_docs/07.
 
 ## Gotchas
 
+- **Memory: the machine has 14 GB, and each experiment process needs ~1–3 GB.** Running
+  ~18 at once triggered the OOM killer and crashed the machine (2026-11-22; earlier
+  "machine stopped" events were very likely the same). Run batches through
+  `scripts/run_queue.py` (starts a job only if < N running and MemAvailable ≥ threshold).
+  `scripts/prefit_cache.py` fills `models/cache/` in parallel, loading only needed columns.
+- Long CV runs: launch detached (`setsid nohup .venv/bin/python -u scripts/run_experiment.py …
+  > log 2>&1 &`). Finished (model, seed) results are checkpointed in
+  `results/<exp>/cv/checkpoints/`, so re-running the same command resumes. Any source edit
+  invalidates the checkpoints.
 - `pkill -f <pattern>` from a Bash tool call can kill the calling shell itself (its
   command line contains the pattern). Stop background tasks another way.
 - Splits no longer depend on `data.shards`, parser rules or `min_steps`. Issues missing

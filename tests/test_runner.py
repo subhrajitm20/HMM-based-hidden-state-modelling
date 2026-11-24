@@ -311,3 +311,43 @@ def test_lds_group(tmp_path, monkeypatch):
             ["lds_m0", "lds_m1", "lds_avg0", "lds_avg1", "lds_ll"]
         check_prefix_invariance(m, r, 5)
     assert list((tmp_path / "models" / "cache").glob("lds_*.pkl"))
+
+
+def test_cv_checkpoints_resume(tmp_path, monkeypatch):
+    """Finished (model, seed) CV predictions are reused after an interruption, and only
+    when nothing that affects them changed."""
+    import hmm_agents.runner as rn
+    clear_feature_cache()
+    r = _runs(120)
+    folds = pd.Series(np.arange(len(r)) // 5 % 3)  # grouped by issue (5 runs per issue)
+    calls = []
+    real = rn._cv_predictions
+    monkeypatch.setattr(rn, "_cv_predictions", lambda *a, **k: calls.append(a[4]) or real(*a, **k))
+    spec = {"name": "beh", "type": "feature_lr", "groups": ["behavior"]}
+    p1, c1 = rn._cv_predictions_ckpt(spec, r, folds, [3], 0, "beh", tmp_path, "data1")
+    p2, c2 = rn._cv_predictions_ckpt(spec, r, folds, [3], 0, "beh", tmp_path, "data1")
+    assert len(calls) == 1 and c1 == c2
+    pd.testing.assert_frame_equal(pd.concat(p1, ignore_index=True), p2[0])
+    rn._cv_predictions_ckpt({**spec, "C": 0.5}, r, folds, [3], 0, "beh", tmp_path, "data1")
+    rn._cv_predictions_ckpt(spec, r, folds, [3], 0, "beh", tmp_path, "data2")  # new data/code
+    assert len(calls) == 3
+
+
+def test_val_mode_paths_for_every_final_model_type(tmp_path):
+    """The val/test branch of the runner also calls coefficients(), save() and load(),
+    which CV never does (a landmark-trees model once crashed there)."""
+    clear_feature_cache()
+    r = _runs()
+    y = ~r.target.to_numpy()
+    from hmm_agents.models import FailurePredictor
+    for spec in [{"groups": ["behavior"]},
+                 {"groups": ["ngram", "behavior"], "landmark": True, "classifier": "hgb",
+                  "clf_params": {"max_iter": 10}},
+                 {"groups": ["behavior"], "classifier": "hgb", "clf_params": {"max_iter": 10}}]:
+        m = build_model({"name": "x", "type": "feature_lr", **spec}).fit(r, y, [5])
+        c = m.coefficients()
+        assert (c is None) == (spec.get("classifier") == "hgb")
+        m.save(tmp_path / "m.pkl")
+        p = prefix_view(r[r.n_steps > 5], 5)
+        assert np.allclose(FailurePredictor.load(tmp_path / "m.pkl").predict_proba(p, 5),
+                           m.predict_proba(p, 5))

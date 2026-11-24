@@ -13,9 +13,14 @@ and writes to results/experiments/exp02/:
                           leaving after 1, 3, 5, 10 steps
   summary.txt             human-readable version of the above
 
-    .venv/bin/python scripts/experiments/exp02_model_explanations.py
+    .venv/bin/python scripts/experiments/exp02_model_explanations.py [--seed 0]
+
+Outputs go to results/experiments/exp02/seed<S>/ (one folder per seed; checklist 12:
+are the findings stable across seeds? see exp02b_stability.py).
 """
 from __future__ import annotations
+
+import argparse
 
 import numpy as np
 import pandas as pd
@@ -39,20 +44,23 @@ def geometric_dwell(a_kk: float, max_d: int) -> np.ndarray:
 
 
 def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--seed", type=int, default=0)
+    seed = ap.parse_args().seed
+    out = OUT / f"seed{seed}"
     cfg = load_config()
-    OUT.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     runs = pd.read_parquet(cfg["paths"]["processed"] / "runs.parquet")
     train = runs[runs.split.isin(["hmm_train", "clf_train"])].reset_index(drop=True)
     y_fail = ~train["target"].to_numpy(bool)
-    seed = 0
-    print(f"train runs: {len(train):,} (fail rate {y_fail.mean():.3f})")
+    print(f"seed {seed}; train runs: {len(train):,} (fail rate {y_fail.mean():.3f})")
 
     base = fit_or_load_hmm(train, {"K": 8}, seed)
     K = base.n_states
     names = state_names(base.emissionprob_)
     occ = np.concatenate(base.filter([np.asarray(s[:150]) for s in train.symbols.iloc[:20000]])).mean(0)
     pd.DataFrame({"state": range(K), "top_symbols": names, "mean_filtered_occupancy": occ}) \
-        .to_csv(OUT / "states.csv", index=False)
+        .to_csv(out / "states.csv", index=False)
 
     cc = ClassHMMScorer(n_iter=30).fit(train, y_fail, [10], seed, base)
     C = cc.transition_contrast()
@@ -60,7 +68,7 @@ def main() -> None:
              "p_fail": cc.A_[0][i, j], "p_success": cc.A_[1][i, j], "log_ratio": C[i, j]}
             for i in range(K) for j in range(K)]
     tc = pd.DataFrame(rows).sort_values("log_ratio", ascending=False)
-    tc.to_csv(OUT / "transition_contrast.csv", index=False)
+    tc.to_csv(out / "transition_contrast.csv", index=False)
 
     hs = fit_or_load_hmm(train, {"K": 8, "n_phases": 3}, seed)
     max_d = 200
@@ -80,9 +88,9 @@ def main() -> None:
                       "hsmm_hazard@5": hazard[4], "hsmm_hazard@10": hazard[9],
                       "hmm_hazard (constant)": 1 - base.transmat_[k, k]})
     dw = pd.DataFrame(drows)
-    dw.to_csv(OUT / "dwell.csv", index=False)
+    dw.to_csv(out / "dwell.csv", index=False)
 
-    with open(OUT / "summary.txt", "w") as f:
+    with open(out / "summary.txt", "w") as f:
         f.write("States of the plain HMM (top emissions) and mean filtered occupancy:\n")
         for k in range(K):
             f.write(f"  S{k}: {names[k]}   (occupancy {occ[k]:.3f})\n")
@@ -95,7 +103,7 @@ def main() -> None:
                     f"{r.p_success:.3f}  (x{np.exp(r.log_ratio):.2f})\n")
         f.write("\nDwell times: plain HMM (geometric) vs explicit-duration HMM:\n")
         f.write(dw.round(3).to_string(index=False) + "\n")
-    print((OUT / "summary.txt").read_text())
+    print((out / "summary.txt").read_text())
 
 
 if __name__ == "__main__":

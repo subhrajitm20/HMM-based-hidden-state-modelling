@@ -1,0 +1,12 @@
+# Capacity control for the explicit-duration HMM (dev_docs/14). CV ONLY, seed 0 (time).
+# The HSMM in zoo_hmm_family has K = 8 states x 3 phases = 24 hidden states. Is its result
+# about modelling durations, or just about having 24 hidden states? Compare it with a plain
+# HMM that has 24 states, same features and data:
+#   .venv/bin/python scripts/compare.py results/zoo_hmm_family/cv:hsmm_hmm_hist+behavior@s0 \
+#       results/hsmm_capacity/cv:hmm24_hist+behavior_all
+# (both use the same frozen folds; compare.py pairs them run by run)
+name: hsmm_capacity
+seeds: [0]
+models:
+  - {name: hmm24_hist+behavior_all, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
+     hmm: {K: 24}, hmm_data: all}
