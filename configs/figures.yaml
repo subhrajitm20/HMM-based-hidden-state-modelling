@@ -1,0 +1,89 @@
+# Report figures: scripts/make_figures.py reads this file.
+#
+#   .venv/bin/python scripts/make_figures.py              # the plots under `make:`
+#   .venv/bin/python scripts/make_figures.py --list       # every available plot + status
+#   .venv/bin/python scripts/make_figures.py --only tradeoff emissions
+#   .venv/bin/python scripts/make_figures.py --all        # everything whose inputs exist
+#   .venv/bin/python scripts/make_figures.py --replot     # restyle from saved CSVs (fast)
+#   .venv/bin/python scripts/make_figures.py --recompute  # ignore saved CSVs
+#
+# Figures (and their data as CSV) are written to out_dir. Include them in the report with
+#   \includegraphics[width=\linewidth]{figures/fig1_hmm.pdf}   and   \input{figures/table1.tex}
+
+# Built by default. FINALIZED for the paper (agreed 2026-11-23, 7-page limit):
+#   fig1 (HMM modes + example run), fig2 (paired dAUROC vs t),
+#   fig3 (all models vs n-gram baseline), table1 (AUROC table).
+# Everything else is OPTIONAL (appendix / slides / exploration); add names here to build
+# them by default, or use --only / --all.
+make: [fig1, fig2, fig3, table1]
+
+mode: cv             # read results/<exp>/<mode>/ (cv or val; never test before --final)
+seed: 0              # multi-seed methods are stored as "name@s<seed>"; this picks the seed
+t_primary: 10        # prefix length for Figure 3 (the pre-declared primary endpoint)
+out_dir: CSE_250A_Final_Project/figures
+
+# Every model the figures use: a short key -> experiment, method name, label on the plot.
+# Methods from different experiments can be compared: CV uses the same frozen folds.
+models:
+  behavior:   {exp: zoo_classifiers, method: behavior,                    label: "Behaviour"}
+  ngram:      {exp: zoo_classifiers, method: ngram+behavior,              label: "N-gram + beh."}
+  hmm:        {exp: zoo_classifiers, method: hmm_hist+behavior_all,       label: "HMM + beh."}
+  hgb_ngram:  {exp: zoo_classifiers, method: hgb_ngram+behavior,          label: "Trees: n-gram + beh."}
+  hgb_all:    {exp: zoo_classifiers, method: hgb_hmm_hist+ngram+behavior, label: "Trees: HMM + n-gram + beh."}
+  landmark:   {exp: zoo_classifiers, method: landmark_ngram+behavior,     label: "Landmark: n-gram + beh."}
+  markov:     {exp: zoo_classifiers, method: markov1+behavior,            label: "Class Markov chains + beh."}
+  cchmm:      {exp: zoo_hmm_family,  method: cchmm+behavior,              label: "Class-cond. HMM + beh."}
+  hsmm:       {exp: zoo_hmm_family,  method: hsmm_hmm_hist+behavior,      label: "Explicit-duration HMM + beh."}
+  rich_hmm:   {exp: zoo_hmm_family,  method: rich_hmm_hist+behavior,      label: "HMM (96 symbols) + beh."}
+  lds:        {exp: zoo_hmm_family,  method: lds+behavior,                label: "Kalman (LDS) + beh."}
+  # neural sequence models (dev_docs/15; added after the zoo_neural CV results, 2026-11-23)
+  mlp:        {exp: zoo_neural,      method: mlp,                         label: "MLP"}
+  gru:        {exp: zoo_neural,      method: gru,                         label: "GRU"}
+  gru_hmm:    {exp: zoo_neural,      method: gru+hmm,                     label: "GRU + HMM inputs"}
+  gru_hmm_lds: {exp: zoo_neural,     method: gru+hmm+lds,                 label: "GRU + HMM + Kalman inputs"}
+
+# FINALIZED. Figure 1: (a) the learned modes as a graph, (b) one failing run under the forward filter.
+fig1:
+  hmm: {K: 8}           # same settings as the experiments, so the cached HMM is reused
+  interpret_splits: [hmm_train, clf_train]   # Viterbi analysis on training runs only
+  max_runs: 30000       # subsample for the Viterbi analysis (null = all)
+  enter_run: 3          # "entered" = in the state for >= this many consecutive steps
+  trap_ratio: 0.6       # trap = success-if-entered < trap_ratio * base rate ...
+  trap_min_dwell: 5     # ... and expected stay >= this many steps
+  min_enter_rate: 0.005 # ignore states entered by fewer runs than this
+  edge_min: 0.08        # draw transitions with probability >= this
+  # Names shown on the plot. State ids change whenever the HMM is refit: run once, read
+  # the printed table (or data/fig1_states.csv), then fill this in, e.g.
+  #   state_names: {5: "Broken-edit loop", 2: "Lost searching"}
+  state_names: {}
+  example_run_id: null  # run shown in panel (b); null = pick one automatically
+  example_steps: 30     # steps shown in panel (b)
+
+# FINALIZED. Figure 2: paired AUROC difference (b - a) vs prefix length t, with 95% CIs.
+fig2:
+  metrics: [auroc]      # add auroc_wi for a within-issue panel
+  pairs:
+    - {a: behavior, b: hmm, label: "HMM + beh. vs behaviour"}
+    - {a: ngram,    b: hmm, label: "HMM + beh. vs n-gram + beh."}
+
+# FINALIZED. Figure 3: every model vs one baseline at t_primary; pooled and within-issue panels.
+fig3:
+  baseline: ngram
+  models: [behavior, hmm, hgb_ngram, hgb_all, landmark, markov, cchmm, hsmm, rich_hmm, lds,
+           mlp, gru, gru_hmm]
+
+# FINALIZED. Table 1: AUROC, pooled and within issue, at these prefix lengths.
+table1:
+  models: [behavior, ngram, hmm, hgb_all, cchmm, hsmm, gru]
+  t: [5, 10, 20, 30]
+
+# ---------------------------------------------------------------------------------------
+# OPTIONAL plots. Not in the paper unless we decide otherwise. Plots without a section here
+# need no settings (trap_bars, occupancy, emissions, transitions, run_lengths,
+# issue_solve_rates, transition_contrast, dwell); the state plots reuse fig1's HMM data
+# and state_names.
+# ---------------------------------------------------------------------------------------
+auroc_vs_t:       {models: [behavior, ngram, hmm]}
+pooled_vs_within: {models: [behavior, ngram, hmm, hgb_all, cchmm, gru]}
+tradeoff:         {models: [behavior, ngram, hmm], t: 10}
+coefficients:     {model: hmm, t: 10, top: 15}   # per-t logistic-regression models only

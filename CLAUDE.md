@@ -75,6 +75,9 @@ scripts/run_experiment.py   THE way to produce results: <exp.yaml> --mode cv|val
 configs/experiments/        experiment files (models, pre-declared claim, paired comparisons)
 configs/folds.csv           committed frozen 5-fold CV assignment of train issues (00b_make_folds.py)
 scripts/compare.py          paired comparison of any two <exp_dir>:<method>
+scripts/make_figures.py     report plots from results/: FINALIZED fig1-3 + table1, plus optional extras
+                            (--list shows all; settings in configs/figures.yaml; writes CSV data + PDFs to
+                            CSE_250A_Final_Project/figures/; --replot = restyle only)
 scripts/validate_parser.py  writes docs/parser_validation.md (20-run sheet to check by hand)
 scripts/experiments/        one-off experiments (expNN_*.py), output to results/experiments/
 tests/                      pytest; HMM checked against brute force and hmmlearn; parser cases
