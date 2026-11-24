@@ -22,13 +22,12 @@ import argparse
 
 import numpy as np
 import pandas as pd
-from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import average_precision_score, roc_auc_score
 
 from hmm_agents.config import load_config
 from hmm_agents.features import (BEHAVIOR_FEATURES, CONTEXT_FEATURES, MARKOV_FEATURES,
                                  build_prefix_table, hmm_feature_names, hmm_memory_feature_names,
-                                 normalize_within_model, sticky_states)
+                                 sticky_states)
+from hmm_agents.evaluate import evaluate_feature_sets
 from hmm_agents.hmm import CategoricalHMM
 from hmm_agents.markov import MarkovChain
 from hmm_agents.parsing import SYMBOLS
@@ -65,30 +64,12 @@ FEATURE_SETS = {
     "markov+behavior": MARKOV_FEATURES + BEHAVIOR_FEATURES + CONTEXT_FEATURES,
     "hmm+behavior": HMM_NOW + HMM_MEM + BEHAVIOR_FEATURES + CONTEXT_FEATURES,
 }
-ALL_COLS = sorted(set(sum(FEATURE_SETS.values(), [])))
-
 rows, preds = [], []
 for t in ec["prefixes"]:
     tab = build_prefix_table(df, hmm, t, mc)
-    tr, ev = tab[tab.split == "clf_train"], tab[tab.split == args.eval_split]
-    if tr.target.nunique() < 2 or ev.target.nunique() < 2:
-        print(f"t={t}: not enough runs of both classes, skipping")
-        continue
-    if ec["normalize_within_model"]:
-        tr, ev = normalize_within_model(tr, [ev], ALL_COLS)
-    y_tr, y_ev = ~tr.target.to_numpy(), ~ev.target.to_numpy()  # positive class = FAILURE
-    for name, cols in FEATURE_SETS.items():
-        clf = LogisticRegression(C=ec["C"], max_iter=5000, class_weight="balanced")
-        clf.fit(tr[cols].to_numpy(), y_tr)
-        p = clf.predict_proba(ev[cols].to_numpy())[:, 1]
-        rows.append({"t": t, "features": name, "n_train": len(tr), "n_eval": len(ev),
-                     "fail_rate_eval": y_ev.mean(), "auroc": roc_auc_score(y_ev, p),
-                     "auprc": average_precision_score(y_ev, p)})
-        preds.append(pd.DataFrame({"t": t, "features": name, "run_id": ev.run_id.to_numpy(),
-                                   "instance_id": ev.instance_id.to_numpy(),
-                                   "failed": y_ev, "p_fail": p}))
-        print(f"t={t:3d}  {name:<16} AUROC={rows[-1]['auroc']:.3f}  "
-              f"AUPRC={rows[-1]['auprc']:.3f}  (n_eval={len(ev)}, fail rate={y_ev.mean():.2f})")
+    r, p = evaluate_feature_sets(tab, t, args.eval_split, FEATURE_SETS, ec)
+    rows += r
+    preds += p
 
 out = pd.DataFrame(rows)
 out.to_csv(res / f"early_prediction_{args.eval_split}.csv", index=False)

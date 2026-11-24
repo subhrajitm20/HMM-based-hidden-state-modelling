@@ -5,9 +5,10 @@ hard for all ~22 runs of it), so we resample ISSUES with replacement, not runs:
 each bootstrap sample draws n_issues issues and keeps all their runs. All feature
 sets are scored on the same resample, so differences between them are paired.
 
-Reads results/early_predictions_<split>.parquet from 05_early_prediction.py.
-Outputs: results/early_prediction_ci_<split>.csv   (AUROC + 95% CI per t x feature set)
-         results/early_prediction_diff_<split>.csv (paired differences + 95% CI)
+Reads results/<tag>_predictions_<split>.parquet (tag "early" from 05_early_prediction.py,
+tag "cc" from 06_class_conditional.py).
+Outputs: results/<tag>_prediction_ci_<split>.csv   (AUROC + 95% CI per t x feature set)
+         results/<tag>_prediction_diff_<split>.csv (paired differences + 95% CI)
 """
 import argparse
 
@@ -24,11 +25,18 @@ COMPARISONS = [
     ("hmm+behavior", "markov+behavior"),  # same question, on top of the counts
     ("hmm", "hmm_snapshot"),              # does memory of earlier beliefs help?
     ("hmm", "behavior"),                  # HMM alone vs hand-made counts
+    # class-conditional models (06_class_conditional.py)
+    ("cc_hmm_raw", "cc_markov_raw"),      # pure generative classifiers: HMM vs Markov
+    ("cc_hmm", "cc_markov"),
+    ("cc_hmm+behavior", "cc_markov+behavior"),
+    ("cc_hmm+behavior", "behavior"),      # does the class-conditional HMM add to the counts?
+    ("cc_hmm", "hmm"),                    # supervised vs unsupervised HMM
 ]
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--config", default=None)
 ap.add_argument("--eval-split", default="val", choices=["val", "test"])
+ap.add_argument("--tag", default="early", help="'early' (script 05) or 'cc' (script 06)")
 args = ap.parse_args()
 cfg = load_config(args.config)
 res = cfg["paths"]["results"]
@@ -44,7 +52,7 @@ def auroc(y: np.ndarray, p: np.ndarray) -> float:
     return (r[y].sum() - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg)
 
 
-preds = pd.read_parquet(res / f"early_predictions_{args.eval_split}.parquet")
+preds = pd.read_parquet(res / f"{args.tag}_predictions_{args.eval_split}.parquet")
 ci_rows, diff_rows = [], []
 for t, sub in preds.groupby("t"):
     wide = sub.pivot(index="run_id", columns="features", values="p_fail")
@@ -78,8 +86,8 @@ for t, sub in preds.groupby("t"):
                           "significant": bool(lo > 0 or hi < 0)})
 
 ci, diff = pd.DataFrame(ci_rows), pd.DataFrame(diff_rows)
-ci.to_csv(res / f"early_prediction_ci_{args.eval_split}.csv", index=False)
-diff.to_csv(res / f"early_prediction_diff_{args.eval_split}.csv", index=False)
+ci.to_csv(res / f"{args.tag}_prediction_ci_{args.eval_split}.csv", index=False)
+diff.to_csv(res / f"{args.tag}_prediction_diff_{args.eval_split}.csv", index=False)
 
 pd.set_option("display.width", 200)
 print(f"AUROC with 95% CI ({n_boot} issue-level bootstrap resamples, {args.eval_split}):")

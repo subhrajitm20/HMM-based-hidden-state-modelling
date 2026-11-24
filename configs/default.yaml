@@ -37,3 +37,8 @@ early:
   C: 1.0
   normalize_within_model: true
   n_boot: 1000             # issue-level bootstrap resamples for confidence intervals (05b)
+
+class_conditional:         # step 6: one HMM / Markov chain per outcome (generative classifier)
+  n_states: 14             # K of each class HMM
+  fit_on: hmm_train        # labelled runs the class models are fitted on (never clf_train)
+  max_train_runs_per_class: null   # optional cap for speed; null = all
