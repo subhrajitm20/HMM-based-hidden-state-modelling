@@ -1,0 +1,27 @@
+# Checklist Phase 4, item 19 follow-up: causal 1-D CNN as a control for the GRU. CV ONLY.
+# dev_docs/15 §7. Motivated by zoo_neural (dev_docs/15 §5): the GRU beat both references.
+# Questions (fixed before running):
+#  Q5 Recurrence vs learned local patterns: with the SAME inputs, training and a window that
+#     covers the whole prefix (receptive field 31 >= max t = 30), does a CNN match the GRU?
+#     gru vs cnn
+#  Q6 Does history older than ~7 steps matter?  cnn_w7 (sees only steps t-6..t) vs cnn
+#  Q7 Does the CNN also beat the reference baselines?  ngram+behavior / hmm_hist+behavior_all vs cnn
+# Settings fixed (no grid): 32 channels (the GRU has 32 units), kernel 3, dropout 0.1, same
+# optimiser / early stopping as the GRU. Parameter counts differ (cnn ~12k, gru ~6k); see
+# config.yaml n_params. The references and gru are refitted so all pairs share one predictions
+# table (the HMMs come from the cache).
+# Report pooled AND within-issue AUROC (dev_docs/13).
+name: zoo_cnn
+seeds: [0, 1, 2]
+models:
+  - {name: ngram+behavior, type: feature_lr, groups: [ngram, behavior, context]}
+  - {name: hmm_hist+behavior_all, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
+     hmm: {K: 8}, hmm_data: all}
+  - {name: gru, type: neural, arch: gru}
+  - {name: cnn, type: neural, arch: cnn}                            # dilations 1,2,4,8 -> R = 31
+  - {name: cnn_w7, type: neural, arch: cnn, dilations: [1, 1, 1]}   # R = 7
+paired:
+  - [gru, cnn]                     # Q5
+  - [cnn_w7, cnn]                  # Q6
+  - [ngram+behavior, cnn]          # Q7
+  - [hmm_hist+behavior_all, cnn]   # Q7

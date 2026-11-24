@@ -6,6 +6,11 @@
     arch "mlp"  an order-free control: an MLP on [mean of the step inputs over 1..t,
                 the step-t input]. Same inputs, same training; no recurrence. If it matches
                 the GRU, step ORDER beyond the current step adds nothing.
+    arch "cnn"  a causal 1-D CNN (dilated, residual; dev_docs/15 §7): the output at step t
+                sees steps t-R+1..t, R = 1 + (kernel_size-1) * sum(dilations). Default
+                kernel 3, dilations [1, 2, 4, 8] -> R = 31, i.e. the whole prefix for every
+                t <= 30. Learned local patterns instead of a carried state. Small R (e.g.
+                dilations [1, 1, 1] -> R = 7) tests whether older history matters.
 
 Per-step inputs (`inputs`, "steps" is always included):
     steps   the shared 19-D step encoding (encoding.py)
@@ -51,7 +56,8 @@ except ImportError:  # pragma: no cover - exercised only without torch
     nn = None
 
 INPUTS = ("steps", "hmm", "lds")
-ARCHS = ("gru", "mlp")
+ARCHS = ("gru", "mlp", "cnn")
+CNN_DILATIONS = (1, 2, 4, 8)
 
 
 if torch is not None:
@@ -80,6 +86,28 @@ if torch is not None:
             c = ctx[:, None, :].expand(-1, x.shape[1], -1)
             return self.mlp(torch.cat([cum_mean, x, c], -1)).squeeze(-1)
 
+    class CausalCNNNet(nn.Module):
+        """1x1 input projection, then residual blocks h <- h + ReLU(conv_d(h)) with causal
+        (left-only) padding, so position t never sees positions > t."""
+
+        def __init__(self, d_in: int, hidden: int, dropout: float, kernel_size: int,
+                     dilations: tuple[int, ...]):
+            super().__init__()
+            self.inp = nn.Conv1d(d_in, hidden, 1)
+            self.pads = [(kernel_size - 1) * d for d in dilations]
+            self.convs = nn.ModuleList(nn.Conv1d(hidden, hidden, kernel_size, dilation=d)
+                                       for d in dilations)
+            self.head = nn.Sequential(nn.Linear(hidden + 1, hidden), nn.ReLU(),
+                                      nn.Dropout(dropout), nn.Linear(hidden, 1))
+
+        def forward(self, x, ctx):
+            h = torch.relu(self.inp(x.transpose(1, 2)))          # (N, H, T)
+            for pad, conv in zip(self.pads, self.convs):
+                h = h + torch.relu(conv(nn.functional.pad(h, (pad, 0))))
+            h = h.transpose(1, 2)                                 # (N, T, H)
+            c = ctx[:, None, :].expand(-1, h.shape[1], -1)
+            return self.head(torch.cat([h, c], -1)).squeeze(-1)
+
 
 class NeuralSeq(FailurePredictor):
     stochastic = True
@@ -88,9 +116,16 @@ class NeuralSeq(FailurePredictor):
                  hidden: int = 32, dropout: float = 0.1, lr: float = 2e-3,
                  weight_decay: float = 1e-4, batch_size: int = 256, max_epochs: int = 30,
                  patience: int = 4, holdout_frac: float = 0.1, n_threads: int = 4,
-                 hmm: dict | None = None, lds: dict | None = None, seed: int = 0):
+                 hmm: dict | None = None, lds: dict | None = None,
+                 kernel_size: int = 3, dilations: list[int] | None = None, seed: int = 0):
         if arch not in ARCHS:
             raise ValueError(f"arch must be one of {ARCHS}, got {arch!r}")
+        if arch != "cnn" and dilations is not None:
+            raise ValueError("dilations / kernel_size apply to arch 'cnn' only")
+        self.kernel_size = int(kernel_size)
+        self.dilations = tuple(int(d) for d in (dilations or CNN_DILATIONS))
+        if self.kernel_size < 2 or min(self.dilations) < 1:
+            raise ValueError("cnn needs kernel_size >= 2 and dilations >= 1")
         inputs = list(inputs or ["steps"])
         if "steps" not in inputs:
             inputs = ["steps", *inputs]
@@ -131,7 +166,16 @@ class NeuralSeq(FailurePredictor):
             X[i, : len(s)] = (s - self.mu_) / self.sd_
         return X
 
+    @property
+    def receptive_field(self) -> int | None:
+        """Steps the cnn output at t can see (t-R+1..t); None for gru / mlp (all of 1..t)."""
+        if self.arch != "cnn":
+            return None
+        return 1 + (self.kernel_size - 1) * sum(self.dilations)
+
     def _new_net(self, d_in: int):
+        if self.arch == "cnn":
+            return CausalCNNNet(d_in, self.hidden, self.dropout, self.kernel_size, self.dilations)
         cls = GRUNet if self.arch == "gru" else MeanMLPNet
         return cls(d_in, self.hidden, self.dropout)
 
@@ -232,6 +276,8 @@ class NeuralSeq(FailurePredictor):
                 "max_epochs": self.max_epochs, "patience": self.patience,
                 "holdout_frac": self.holdout_frac, "hmm": self.hmm_settings,
                 "lds": self.lds_settings, "seed": self.seed, "n_params": n_params,
+                **({"kernel_size": self.kernel_size, "dilations": list(self.dilations),
+                    "receptive_field": self.receptive_field} if self.arch == "cnn" else {}),
                 "best_epoch": getattr(self, "best_epoch_", None),
                 "best_holdout_loss": getattr(self, "best_holdout_loss_", None),
                 "holdout_loss_history": [round(h, 5) for h in getattr(self, "history_", [])]}

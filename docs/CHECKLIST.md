@@ -120,7 +120,9 @@ explains. Non-deep-learning models first.
 - [~] **19.** GRU (black-box accuracy ceiling); neural HMM (hybrid). GRU, MLP control and
       GRU + HMM/Kalman inputs implemented (`models/neural.py`, `dev_docs/15`); `zoo_neural`
       CV done: GRU beats both references at t=10 (+0.014 to +0.019, all seeds); HMM/Kalman
-      inputs don't help it. Val confirmation not yet run. Neural HMM not started
+      inputs don't help it. Causal 1-D CNN control (`zoo_cnn`): loses to the GRU from t=10
+      on (recurrence matters); a 7-step window loses badly (old history matters).
+      Val confirmation not yet run. Neural HMM not started
 - [ ] **19b.** Write-up of the comparison: one table (pooled, within-issue, trade-off,
       interpretability) plus figures
 
