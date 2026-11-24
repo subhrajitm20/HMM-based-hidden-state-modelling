@@ -119,7 +119,8 @@ explains. Non-deep-learning models first.
       material; expected weaker on categorical data, `dev_docs/11` §4). Optional: SLDS
 - [~] **19.** GRU (black-box accuracy ceiling); neural HMM (hybrid). GRU, MLP control and
       GRU + HMM/Kalman inputs implemented (`models/neural.py`, `dev_docs/15`); `zoo_neural`
-      CV run in progress. Neural HMM not started
+      CV done: GRU beats both references at t=10 (+0.014 to +0.019, all seeds); HMM/Kalman
+      inputs don't help it. Val confirmation not yet run. Neural HMM not started
 - [ ] **19b.** Write-up of the comparison: one table (pooled, within-issue, trade-off,
       interpretability) plus figures
 

@@ -131,9 +131,111 @@ Tentative reading. The full run decides; these are one fold and one seed.
   means) is poorer than the hand-built features, and it has no order.
 - The Kalman features add nothing to the HMM inside the LR.
 
-## 5. Results (`results/zoo_neural/cv/`)
+## 5. Results (`results/zoo_neural/cv/`, finished 2026-11-23 14:17)
 
-*(filled in when the run finishes)*
+5-fold CV, 3 seeds for every stochastic model (all five neural models, and both HMM
+references). Every model passed the leakage check. Alive cohort, within-fold AUROC, mean over
+seeds. Paired differences are given per seed (s0 / s1 / s2), with * when the 95%
+issue-bootstrap CI excludes 0.
+
+### AUROC (pooled) and within-issue AUROC
+
+| model | t=5 | t=10 | t=15 | t=20 | t=30 | wi t=10 | wi t=20 | wi t=30 |
+|---|---|---|---|---|---|---|---|---|
+| behavior | .648 | .665 | .668 | .681 | .678 | .593 | .631 | .616 |
+| ngram+behavior | .653 | .683 | .698 | .721 | .747 | .598 | .653 | .654 |
+| hmm_hist+behavior_all | .658 | .685 | .695 | .715 | .746 | .596 | .652 | .668 |
+| hmm_hist+lds+behavior_all | .659 | .686 | .695 | .715 | .748 | .595 | .649 | .670 |
+| mlp | .651 | .679 | .687 | .700 | .689 | .596 | .656 | .633 |
+| **gru** | **.663** | **.701** | **.720** | **.747** | **.776** | **.609** | **.690** | **.703** |
+| gru+hmm | .660 | .696 | .714 | .740 | .759 | .605 | .683 | .681 |
+| gru+lds | .662 | .699 | .720 | .747 | .778 | .609 | .691 | .705 |
+| gru+hmm+lds | .662 | .698 | .717 | .743 | .773 | .610 | .687 | .696 |
+
+At t = 10 (means over seeds):
+- success-positive AUPRC: gru .281, ngram+beh .245, hmm_hist+beh_all .246;
+- Brier: gru .109 vs prior .118, references .111–.112;
+- stopping the riskiest 10%:
+
+  | model | successes lost | compute saved |
+  |---|---|---|
+  | gru | 2.9% | 18.4% |
+  | ngram+beh | 3.2% | 17.1% |
+  | hmm_hist+beh_all | 3.4% | 17.9% |
+
+### Paired differences, pooled AUROC
+
+| comparison (b − a) | t=10 | t=30 |
+|---|---|---|
+| **gru − ngram+behavior** | **+.017\* / +.017\* / +.019\*** | +.028\* / +.024\* / +.034\* |
+| **gru − hmm_hist+behavior_all** | **+.018\* / +.014\* / +.017\*** | +.024\* / +.027\* / +.040\* |
+| gru+hmm+lds − gru (Q1) | −.004\* / −.001 / −.005\* | +.001 / −.003 / −.008 |
+| gru+hmm − gru | −.002 / −.010\* / −.004\* | −.018\* / −.024\* / −.008 |
+| gru+lds − gru | −.000 / −.001 / −.005\* | +.012\* / −.009 / +.002 |
+| gru − mlp (Q3) | +.025\* / +.021\* / +.021\* | +.096\* / +.081\* / +.086\* |
+| gru+hmm+lds − hmm_hist+lds+behavior_all (Q4) | +.013\* / +.012\* / +.011\* | +.022\* / +.023\* / +.030\* |
+| hmm_hist+lds+beh_all − hmm_hist+beh_all | +.000 / +.000 / +.001 | +.003 / +.001 / +.002 |
+
+GRU vs the references at t = 5–30: the CI excludes 0 for every seed at every t ≥ 10.
+
+### Paired differences, within-issue AUROC
+
+| comparison (b − a) | t=10 | t=20 | t=30 |
+|---|---|---|---|
+| gru − ngram+behavior | +.011 / +.009 / +.013 | **+.036\* / +.033\* / +.042\*** | +.048 / +.047 / +.052 |
+| gru − hmm_hist+behavior_all | +.012 / +.010 / +.014 | +.032 / +.031\* / +.052\* | +.017 / +.031 / +.057 |
+| gru+hmm+lds − gru | +.002 / +.004 / −.002 | −.005 / −.008 / +.003 | −.010 / −.006 / −.005 |
+| gru − mlp | +.011 / +.008 / +.017 | +.031\* / +.037\* / +.034\* | +.074\* / +.075\* / +.062\* |
+
+### What it means
+
+1. **The GRU is the best model so far, and it meets the protocol's claim rule in CV.** It
+   beats both reference baselines at the primary endpoint (t = 10, pooled):
+   - vs ngram+behavior, +0.017 to +0.019;
+   - vs hmm_hist+behavior_all, +0.014 to +0.018;
+   - the paired CI excludes 0 for every seed, at every t ≥ 10.
+
+   The gap grows with t (+0.03 to +0.04 at t = 20–30). It is a CV (development) result:
+   the claim still needs one pre-declared val run (`docs/PROTOCOL.md` §4).
+2. **Part of the gain is run-level.**
+   - At t = 10 the within-issue gain is about +0.01, and the CI includes 0.
+   - At t = 20 it is +0.03 to +0.05, significant vs n-grams in all seeds and vs the HMM in
+     2 of 3.
+   - So from about step 20 on, the GRU separates good from bad runs *of the same issue*
+     better than any feature model. The HMM features never did (`dev_docs/13`).
+3. **Q1: giving the GRU the HMM and Kalman beliefs does not help; if anything it slightly
+   hurts.**
+   - gru+hmm+lds − gru is −0.001 to −0.005 at t = 10 (significantly negative in 2 seeds,
+     but tiny). Within issue it's a tie everywhere.
+   - The HMM input is the culprit (gru+hmm − gru down to −0.024 at t = 30). The Kalman
+     input is neutral.
+   - Reading: the GRU learns its own, better, filter from the raw steps. The HMM
+     posteriors (a function of the same symbols) add redundant inputs that make fitting
+     slightly noisier.
+4. **Q3: order matters.** The order-free MLP is far behind the GRU (+0.02 at t = 10, +0.09
+   at t = 30), and its AUROC even *falls* after t = 20, because prefix averages dilute
+   recent behaviour.
+5. **Q4:**
+   - With the same probabilistic information, the GRU beats the LR (+0.011 to +0.013 at
+     t = 10). The gain comes from the learned sequence model, not from the inputs.
+   - The Kalman features add nothing to the HMM inside the LR (+0.000 to +0.003, never
+     significant). That fits `dev_docs/11` §4: Gaussian observations on 0/1 data.
+6. **The fold-0 preview (§4) overstated the GRU at t = 30** (.827 there vs .776 averaged
+   over folds). That is why single-fold numbers are not claims.
+
+Caveats:
+- The neural configuration is fixed, not tuned. The HMM reference uses K = 8, which is
+  also untuned (checklist item 8 is still open), so a better-chosen HMM could narrow the
+  gap.
+- The GRU explains nothing by itself. The HMM is still the model that names the failure
+  pattern.
+
+Next options (the user decides):
+- (a) Pre-declare and run the val confirmation of "gru beats ngram+behavior and
+  hmm_hist+behavior_all at t = 10".
+- (b) A causal 1-D CNN as a control: recurrence vs learned local patterns.
+- (c) Explain the GRU with the HMM, e.g. relate its hidden state or risk jumps to entry
+  into the HMM traps.
 
 ## 6. Setup notes
 

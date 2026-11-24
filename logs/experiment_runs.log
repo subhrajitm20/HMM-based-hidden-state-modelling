@@ -1,0 +1,1 @@
+2026-11-23T14:17:55	2003s	exp=zoo_neural	mode=cv	commit=ebec7e8+dirty	out=results\zoo_neural\cv	AUROC/within-issue @t=10: behavior 0.665/0.593; gru+hmm+lds 0.698/0.610; gru+hmm 0.696/0.605; gru+lds 0.699/0.609; gru 0.701/0.609; hmm_hist+behavior_all 0.685/0.596; hmm_hist+lds+behavior_all 0.686/0.595; mlp 0.679/0.596; ngram+behavior 0.683/0.598
