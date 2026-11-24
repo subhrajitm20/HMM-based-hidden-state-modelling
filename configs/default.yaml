@@ -36,3 +36,4 @@ early:
   prefixes: [3, 5, 10, 15, 20, 30]
   C: 1.0
   normalize_within_model: true
+  n_boot: 1000             # issue-level bootstrap resamples for confidence intervals (05b)
