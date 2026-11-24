@@ -1,17 +1,3 @@
-"""Memory-aware job queue for long experiment batches (avoids OOM on a small machine).
-
-The machine has 14 GB; each experiment process needs ~1-3 GB, and 18 at once crashed it
-(OOM killer, 2026-11-22). This runs shell commands from a jobs file, starting the next
-one only when fewer than --max-procs are running AND MemAvailable >= --min-free-gb.
-Jobs may be appended to the file while it runs (e.g. by a watcher). It exits once a line
-"#END" is present and every job has finished.
-
-Jobs file: one job per line, "<log path><TAB><shell command>"; lines starting with # are
-comments ("#END" ends the queue).
-
-    setsid nohup .venv/bin/python -u scripts/run_queue.py jobs.txt --max-procs 6 \
-        --min-free-gb 4 > queue.log 2>&1 &
-"""
 from __future__ import annotations
 
 import argparse
@@ -53,7 +39,7 @@ def main() -> None:
             started.add(i)
             print(f"{time.strftime('%H:%M:%S')} start [{i}] (free {mem_available_gb():.1f} GB) "
                   f"{cmd[:110]}", flush=True)
-            time.sleep(5)  # let it allocate before judging free memory again
+            time.sleep(5)
             continue
         if not pending and not running and any(ln.strip() == "#END" for ln in lines):
             print("queue finished", flush=True)

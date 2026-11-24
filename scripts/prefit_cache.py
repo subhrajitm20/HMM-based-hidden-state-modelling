@@ -1,23 +1,3 @@
-"""Pre-fill models/cache/ with every unsupervised fit (HMM variants, LDS) an experiment's
-CV run will need, in parallel. The runner then only loads them.
-
-Why this works: fit_or_load_hmm / fit_or_load_lds cache by (the fold's training issues,
-settings, seed), so a fit made here is exactly the one the runner would make. Running the
-runner itself fits everything sequentially; this spreads the fits over processes.
-
-    # one process per (fold, worker); e.g. 5 folds x 3 workers:
-    for k in 0 1 2 3 4; do for w in 0 1 2; do
-      OMP_NUM_THREADS=1 setsid nohup .venv/bin/python -u scripts/prefit_cache.py \
-        configs/experiments/X.yaml --fold $k --worker $w --n-workers 3 --seeds 0 \
-        > results/X/prefit/f${k}w${w}.log 2>&1 &
-    done; done
-    # only the configs of one model (e.g. the CV winner, for the other seeds):
-    ... --model hmm_hist+behavior_all --params '{"hmm": {"K": 12}}' --seeds 1 2
-
---list prints the jobs and whether each is already cached, without fitting.
-Explicit-duration HMMs start from the plain HMM of the same K: their job waits until that
-base fit exists (it is scheduled first), instead of fitting it twice.
-"""
 from __future__ import annotations
 
 import argparse
@@ -36,7 +16,6 @@ from hmm_agents.splits import TRAIN_SPLITS, load_folds
 
 
 def _cost(kind: str, s: dict) -> float:
-    """Rough relative cost, to balance workers (EM cost ~ hidden states^2 x restarts)."""
     if kind == "lds":
         return 2.0
     n = s["K"] * s.get("n_phases", 1)
@@ -45,7 +24,6 @@ def _cost(kind: str, s: dict) -> float:
 
 
 def jobs_for(exp: dict, model: str | None, params: dict | None) -> list[tuple[str, dict]]:
-    """Unique (kind, settings) unsupervised fits needed by the experiment's specs."""
     out = []
     for spec in exp["models"]:
         if model and spec["name"] != model:
@@ -55,10 +33,10 @@ def jobs_for(exp: dict, model: str | None, params: dict | None) -> list[tuple[st
             s = {**{k: v for k, v in spec.items() if k != "grid"}, **cfg}
             groups = set(s.get("groups", []))
             if s.get("hmm_data", "split") != "all":
-                continue  # this tool covers the full-data (hmm_data: all) fits only
+                continue
             if (HMM_GROUPS | {"cchmm"}) & groups:
                 hs = {**HMM_DEFAULTS, **HMM_VARIANT_DEFAULTS, **s.get("hmm", {})}
-                if hs["n_phases"] > 1:  # its base first
+                if hs["n_phases"] > 1:
                     base = {k: v for k, v in hs.items() if k not in ("n_phases", "phase_n_init")}
                     base.update({"n_phases": 1, "phase_n_init": 1})
                     out.append(("hmm", base))
@@ -69,7 +47,6 @@ def jobs_for(exp: dict, model: str | None, params: dict | None) -> list[tuple[st
     for j in out:
         if j not in uniq:
             uniq.append(j)
-    # bases before phase models, then most expensive first
     return sorted(uniq, key=lambda j: (j[1].get("n_phases", 1) > 1, -_cost(*j)))
 
 
@@ -88,9 +65,6 @@ def main() -> None:
     cfg = load_config()
     jobs = [(kind, s, seed) for seed in a.seeds for kind, s in jobs_for(exp, a.model, a.params)]
     mine = jobs if a.list else jobs[a.worker::a.n_workers]
-    # memory: load only the columns the fits need (the full table is ~1 GB per process;
-    # 15+ full-table processes once exhausted the 14 GB machine). Row order is unchanged,
-    # so sampling and cache keys are identical to the runner's.
     cols = ["instance_id", "split", "symbols"]
     if any(k == "lds" or s.get("alphabet") == "rich" for k, s, _ in mine):
         cols += ["no_match", "success_msg", "test_passed", "commands", "viewed_files",
@@ -108,7 +82,7 @@ def main() -> None:
         if path.exists():
             continue
         t0 = time.time()
-        if kind == "hmm" and s.get("n_phases", 1) > 1:  # wait for its base (another worker)
+        if kind == "hmm" and s.get("n_phases", 1) > 1:
             base = {k: v for k, v in s.items() if k not in ("n_phases", "phase_n_init")}
             base_path = hmm_cache_path(tr, {**base, "n_phases": 1, "phase_n_init": 1}, seed)
             while not base_path.exists() and time.time() - t0 < 4 * 3600:

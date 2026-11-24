@@ -1,9 +1,3 @@
-"""Step 4: interpret states. Viterbi-decode runs and compare success vs failure.
-
-Viterbi / smoothing are fine HERE (whole run is observed) but never for prediction.
-Outputs: results/state_occupancy.csv, results/transition_diff.csv,
-         results/example_runs.txt, results/figures/state_occupancy.png
-"""
 import argparse
 
 import numpy as np
@@ -23,10 +17,9 @@ res = cfg["paths"]["results"]
 hmm = CategoricalHMM.load(cfg["paths"]["models"] / "hmm_best.npz")
 K = hmm.n_states
 df = pd.read_parquet(cfg["paths"]["processed"] / "runs.parquet")
-df = df[df.split.isin(["clf_train", "val"])].reset_index(drop=True)  # never test
+df = df[df.split.isin(["clf_train", "val"])].reset_index(drop=True)
 paths = hmm.viterbi([np.asarray(s) for s in df.symbols])
 
-# Fraction of steps spent in each state, by outcome
 occ = np.stack([np.bincount(p, minlength=K) / len(p) for p in paths])
 occ_df = pd.DataFrame(occ, columns=[f"state_{k}" for k in range(K)]).assign(target=df.target)
 summary = occ_df.groupby("target").mean().T.rename(columns={True: "success", False: "failure"})
@@ -50,7 +43,6 @@ diff = pd.DataFrame(T_f - T_s, index=[f"from_{k}" for k in range(K)],
 diff.to_csv(res / "transition_diff.csv")
 print("\nP(transition | failure) - P(transition | success):\n", diff.round(3))
 
-# A few annotated runs for the report
 rng = np.random.default_rng(cfg["seed"])
 with open(res / "example_runs.txt", "w", encoding="utf-8") as f:
     for label in (True, False):

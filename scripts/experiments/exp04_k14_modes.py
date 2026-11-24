@@ -1,31 +1,3 @@
-"""exp04: do the parallel_dev line's 14 named modes hold up on main's data? (dev_docs/16 §4)
-
-The parallel_dev line (archive/parallel_dev) chose K = 14 as the largest K whose modes are
-all used and all distinct, and named the 14 modes (archive/parallel_dev/docs/hmm_modes.md).
-That model used a 10-symbol parser, slightly different splits, and val for selection. This
-script repeats its criteria on main's data and protocol (train runs only):
-
-Fits K = 8 and K = 14 on ALL train runs (hmm_train + clf_train; never val/test), seeds
-0-2, with the settings of every HMM on main (fit_or_load_hmm: 8,000-run sample, 10
-restarts; cached, so reruns are fast). Writes results/experiments/exp04/:
-
-  distinctness.csv          per (K, seed): parallel_dev's checks (rare modes < 1% of
-                            Viterbi steps, near-duplicate pairs, closest pair, sticky
-                            states with stay >= 0.9) and LL per step
-  stability.csv             per (K, seed 1-2, state): the matched seed-0 state, emission
-                            Hellinger, stay difference, reproduced (H < 0.17 and stay
-                            within 0.10, the threshold parallel_dev used)
-  modes_vs_parallel_dev.csv per (K, seed, state): the nearest named parallel_dev mode
-                            (compared on the 10 shared symbols), match quality, emission
-                            mass on `idle`, stay probability, failed / solved occupancy
-                            (share of a run's steps in the state, averaged over failed /
-                            solved runs, as in hmm_modes.md) and their ratio
-  summary.txt               the above, readable
-
-The CV prediction half is configs/experiments/k14_check.yaml.
-
-    .venv/bin/python scripts/experiments/exp04_k14_modes.py [--seeds 0 1 2] [--n-eval 10000]
-"""
 from __future__ import annotations
 
 import argparse
@@ -42,9 +14,8 @@ from hmm_agents.state_match import (STICKY, common_symbols, distinctness, hellin
 
 OUT = ROOT / "results" / "experiments" / "exp04"
 PD_MODEL = ROOT / "archive" / "parallel_dev" / "models_snapshot" / "hmm_K14_full.npz"
-REPRO_H, REPRO_STAY = 0.17, 0.10      # "essentially unchanged" (parallel_dev stability check)
-SIMILAR_H = 0.30                       # above this: no real counterpart
-# archive/parallel_dev/docs/hmm_modes.md (state ids belong to hmm_K14_full.npz only)
+REPRO_H, REPRO_STAY = 0.17, 0.10
+SIMILAR_H = 0.30
 PD_MODES = {3: ("First edit", "editing"), 9: ("Clean edit", "editing"),
             8: ("Run once", "running"), 7: ("Wrap-up", "running"),
             5: ("Reading code", "exploring"), 12: ("Hit-or-miss searching", "exploring"),
@@ -97,7 +68,6 @@ def main() -> None:
             dist_rows.append(d)
             print(f"K={K} seed={seed}: {d}")
 
-            # nearest named parallel_dev mode for every state (many-to-one allowed)
             B_c, idle_mass = common_symbols(hmm.emissionprob_, n_common)
             H = hellinger(B_c, pd_B)
             S = np.abs(np.diag(hmm.transmat_)[:, None] - np.diag(pd_A)[None])
@@ -116,7 +86,6 @@ def main() -> None:
                     "failed_occ": f_occ[k], "solved_occ": s_occ[k],
                     "failed_over_solved": f_occ[k] / s_occ[k] if s_occ[k] > 0 else np.inf})
 
-        # stability: match every seed to the first seed of this K (one-to-one)
         ref = fits[K, args.seeds[0]]
         for seed in args.seeds[1:]:
             m = fits[K, seed]
@@ -128,7 +97,6 @@ def main() -> None:
                                   "hellinger": hk, "stay_diff": sk,
                                   "reproduced": hk < REPRO_H and sk < REPRO_STAY})
 
-    # one-to-one coverage of the 14 named modes by each K = 14 fit
     cover_rows = []
     for (K, seed), hmm in fits.items():
         if K != pd_B.shape[0]:

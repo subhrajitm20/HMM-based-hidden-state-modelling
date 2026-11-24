@@ -1,8 +1,3 @@
-"""Step 3: fit a single unsupervised HMM for several K, select K on validation.
-
-Outputs: models/hmm_K{K}.npz, models/hmm_best.npz, results/hmm_selection.csv,
-         results/figures/hmm_emissions.png, results/figures/hmm_transitions.png
-"""
 import argparse
 import shutil
 
@@ -39,7 +34,6 @@ for K in hc["n_states_grid"]:
     rows.append({"K": K, "train_ll_per_step": m.score(seqs_tr) / n_tr,
                  "val_ll_per_step": m.score(seqs_va) / n_va, "bic": float(m.bic(seqs_tr)),
                  "n_params": m.n_free_params(), "em_iters": len(m.history_),
-                 # restart spread: how reliably EM finds the best optimum
                  "restart_ll_best": max(m.restart_ll_), "restart_ll_worst": min(m.restart_ll_),
                  "restarts_near_best": sum(x > max(m.restart_ll_) - 0.005 for x in m.restart_ll_),
                  "n_restarts": len(m.restart_ll_)})

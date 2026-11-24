@@ -1,4 +1,3 @@
-"""Step 1: download raw parquet shards from Hugging Face into data/raw/."""
 import argparse
 
 from hmm_agents.config import load_config

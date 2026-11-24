@@ -1,12 +1,3 @@
-"""Step 0 (run once): build the frozen issue -> split table.
-
-Reads only metadata (instance_id, target) of ALL 12 raw shards -- no trajectory
-parsing -- so the assignment cannot depend on parser rules, min_steps, or which
-shards a config uses. Writes configs/splits.csv, which is committed to git.
-
-Refuses to overwrite an existing table unless --force is given: regenerating it
-moves issues between splits and invalidates every saved model and result.
-"""
 import argparse
 
 import pandas as pd
