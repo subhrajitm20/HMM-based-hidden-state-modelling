@@ -93,9 +93,11 @@ side. Done items are documented in `dev_docs/11`; legacy `05` and its helpers ar
       `dev_docs/16`): runnable snapshot in `archive/parallel_dev/`, history kept by an
       `-s ours` merge, replication table (REPORT_MATERIAL §11c), parser and split
       differences measured, distinctness check ported (`state_match.py`)
-- [ ] **8b. Re-check parallel_dev's K = 14 under the protocol** (`dev_docs/16` §4):
+- [x] **8b. Re-check parallel_dev's K = 14 under the protocol** (`dev_docs/16` §4):
       `k14_check.yaml` (CV, 3 seeds, K = 14 vs 8) and `exp04_k14_modes.py` (distinctness,
-      seed stability, do the 14 named modes reproduce on main's data). Set up; not run yet
+      seed stability, do the 14 named modes reproduce on main's data). Done: K = 14 = K = 8
+      for prediction (K = 8 stays); 6 named modes reproduce in every seed, stuck
+      searching doesn't (EXPERIMENT_LOG #30–31)
 - [~] *(skipped for the course submission, 2026-11-22)* **9. Imbalance check for the HMM**: does a success-balanced `hmm_train` sample give
       more or different success-side states? (`docs/PROGRESS.md` Q1)
 - [~] *(skipped for the course submission, 2026-11-22)* **10. Speed**: vectorise `behavior_features` (currently `iterrows`) *(E12)*

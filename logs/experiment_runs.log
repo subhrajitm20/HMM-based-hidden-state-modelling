@@ -5,3 +5,5 @@
 2026-11-23T18:43:26	scz	exp=hsmm_capacity	mode=cv	commit=cc76dc7+dirty	out=results/hsmm_capacity/cv	AUROC/within-issue @t=10: hmm24_hist+behavior_all 0.687/0.598
 2026-11-23T18:43:30	scz	exp=hsmm_capacity	mode=cv	commit=cc76dc7+dirty	out=results/hsmm_capacity/cv	AUROC/within-issue @t=10: hmm24_hist+behavior_all 0.687/0.598
 2026-11-23T18:43:43	scz	exp=hsmm_capacity	mode=cv	commit=cc76dc7+dirty	out=results/hsmm_capacity/cv	AUROC/within-issue @t=10: hmm24_hist+behavior_all 0.687/0.598
+2026-11-23T21:02:42	2003s	exp=k14_check_seed0	mode=cv	commit=0ca15ad	out=results\k14_check_seed0\cv	AUROC/within-issue @t=10: hmm_hist+behavior_K14 0.682/0.596; hmm_hist+behavior_all 0.683/0.596; hmm_hist_K14 0.670/0.588; hmm_hist_all 0.673/0.586; ngram+behavior 0.683/0.598
+2026-11-23T21:39:29	2003s	exp=k14_check	mode=cv	commit=0ca15ad+dirty	out=results\k14_check\cv	AUROC/within-issue @t=10: hmm_hist+behavior_K14 0.683/0.595; hmm_hist+behavior_all 0.685/0.596; hmm_hist_K14 0.671/0.587; hmm_hist_all 0.674/0.588; ngram+behavior 0.683/0.598

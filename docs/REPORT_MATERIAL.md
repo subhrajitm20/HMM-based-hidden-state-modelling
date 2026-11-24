@@ -352,10 +352,16 @@ seed 0's paired difference is +0.002.)
   while AUROC doesn't.
 - My `tuned_comparison` run (still going) covers the other families (class-HMM, rich,
   HSMM incl. a K = 24 capacity control, LDS, C, trees).
-- K = 14 was not in Omkar's grid. `configs/experiments/k14_check.yaml` (CV, 3 seeds:
-  K = 14 vs 8) and `scripts/experiments/exp04_k14_modes.py` (distinctness, stability, and
-  whether the 14 named modes reproduce on main's data) re-check it under the protocol
-  (`dev_docs/16` §4). *Results pending.*
+- **K = 14 re-check** (`dev_docs/16` §4). K = 14 was not in Omkar's grid.
+  - **Prediction (`k14_check`, CV, 3 seeds):** K = 14 − K = 8 at t = 10 = −0.001 to
+    −0.002 (n.s. in every seed, pooled and within issue); +0.010 at t = 30 (significant
+    in 1/3 seeds). It still ties n-grams. K = 8 stays.
+  - **Modes (`exp04`, train only):** on main's data, 6 of parallel_dev's 14 named modes
+    reappear in all 3 seeds: reading code, first edit, clean edit, run once, broken-edit
+    loop (4.8–5.2× failed:solved) and lost searching (17–19×). Stuck searching (22× in
+    `hmm_modes.md`) reappears in only 1 of 3 seeds, so don't headline it.
+  - The only rare K = 14 mode is the `idle` loop, a symbol parallel_dev's parser lacked.
+  - About half the states reproduce across seeds at both K = 8 and K = 14.
 
 ## 11c. Independent replication: the `parallel_dev` line (Subhrajit; `archive/parallel_dev`, `dev_docs/16`)
 
@@ -409,5 +415,4 @@ used on main's test.
 
 - **9b:** latent-state zoo results.
 - **9c:** tuned comparison.
-- **11b:** the K = 14 re-check (`k14_check`, `exp04`).
 - Done: val confirmation (not met, narrowly) and the single test run (primary claim met).

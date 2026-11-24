@@ -1,7 +1,5 @@
 # 16. Integrating the `parallel_dev` line; re-checking K = 14
 
-*2026-11-23. Subhrajit (+ Claude).*
-
 ## 1. What `parallel_dev` is, and how it was integrated
 
 Subhrajit's `parallel_dev` branch (2026-11-21 to 23) explored ways to improve the HMM:
@@ -157,7 +155,86 @@ python scripts/run_experiment.py configs/experiments/k14_check.yaml --mode cv
 python scripts/experiments/exp04_k14_modes.py          # K = 8 / 14, seeds 0-2, train only
 ```
 
-**Results:** *pending.*
+**Results** (run 2026-11-23, 20:26–21:39; `results/k14_check/cv`, `results/experiments/exp04/`).
+All five models passed the leakage check. `k14_check_seed0` was a seed-0-only copy, run
+first in case time ran out. It reproduces seed 0 of the 3-seed run exactly, so it is not
+reported separately.
+
+*K1/K2: prediction (CV, alive cohort).* Mean AUROC over 3 seeds:
+
+| model | t=5 | t=10 | t=20 | t=30 |
+|---|---|---|---|---|
+| hmm_hist_all (K = 8, alone) | .647 | .674 | .702 | .737 |
+| hmm_hist_K14 (alone) | .643 | .671 | .702 | .742 |
+| hmm_hist+behavior_all (K = 8) | .658 | .685 | .715 | .746 |
+| hmm_hist+behavior_K14 | .656 | .683 | .717 | .756 |
+
+Paired differences per seed (seeds 0 / 1 / 2; * = 95% CI excludes 0):
+
+| comparison | t=5 | t=10 | t=20 | t=30 |
+|---|---|---|---|---|
+| K14 − K8, with behaviour (pooled) | −.001 / −.004* / −.000 | −.001 / −.002 / −.002 | −.002 / +.009 / +.001 | +.003 / +.016* / +.011 |
+| same, within issue | −.003 / −.005 / +.003 | −.001 / +.000 / −.002 | +.005 / +.015 / +.013 | −.004 / +.018 / +.032 |
+| K14 − K8, HMM alone (pooled) | −.001 / −.005 / −.004 | −.003 / −.002 / −.005 | −.004 / +.007 / −.003 | −.003 / +.009 / +.007 |
+| K14 + beh − ngram + beh (pooled) | +.003 / +.002 / +.004 | −.002 / +.001 / +.000 | −.008 / +.003 / −.007 | +.007 / +.013 / +.004 |
+| same, within issue | +.004 / +.002 / +.008 | −.002 / −.002 / −.003 | +.009 / +.017 / +.003 | +.028 / +.034 / +.027 |
+
+- **K1: no.**
+  - At the primary endpoint (t = 10), K = 14 equals K = 8: −0.001 to −0.002, no seed
+    significant, pooled or within issue.
+  - The only hint of a gain is on long prefixes: +0.010 on average at t = 30, significant
+    in 1 of 3 seeds.
+  - This matches Omkar's `k_selection` (more states don't help prediction) and the K = 24
+    capacity control (REPORT_MATERIAL §11a).
+- **K2: no change.** The HMM model still ties `ngram+behavior` at t = 10 (−0.002 to
+  +0.001).
+
+*K3: modes (train runs only; Viterbi statistics on a fixed sample of 10,000 train runs).*
+
+| | K = 8 (seeds 0/1/2) | K = 14 (seeds 0/1/2) |
+|---|---|---|
+| LL per step | −1.128 / −1.150 / −1.142 | −1.036 / −1.052 / −1.049 |
+| rare modes (< 1% of steps) | 0 / 0 / 0 | 1 / 1 / 1 |
+| near-duplicate pairs | 0 / 0 / 0 | 0 / 0 / 0 |
+| sticky states (stay ≥ 0.9) | 4 / 4 / 4 | 8 / 8 / 7 |
+| states reproduced vs seed 0 | 4/8, 4/8 | 7/14, 7/14 |
+
+Notes on the table:
+- Likelihood improves with K, as parallel_dev found.
+- **The rare K = 14 mode is the `idle` loop in every seed.** Two seeds have a pure
+  `idle` state (stay 0.99); the third has an off-script + `idle` state. It is used only
+  in failed runs. parallel_dev's 10-symbol parser had no `idle` symbol, so this rare mode
+  reflects the extra symbol and is not a sign that K = 14 over-splits the data. Without
+  it, the K = 14 fits pass parallel_dev's distinctness criterion.
+- Half of the states reproduce across seeds at both K: EM is fragile (`dev_docs/07`).
+
+How parallel_dev's 14 named modes (`hmm_modes.md`) reappear in `main`'s K = 14 fits
+(one-to-one matching; "same" = emission Hellinger < 0.17 and stay within 0.10):
+
+| reproduced in | modes | failed ÷ solved occupancy on main's train runs |
+|---|---|---|
+| **all 3 seeds ("same")** | Reading code, First edit, Clean edit, Run once, **Broken-edit loop**, **Lost searching** | broken-edit loop 4.8–5.2×; lost searching 17–19×; normal-work modes 0.7–1.1× |
+| 2 of 3 seeds | Editing without progress | 3.3–4.5× |
+| similar, never exact | Check after a run, Hit-or-miss searching (1/3 same), Run-and-search loop | |
+| mostly no counterpart | **Stuck searching** (same in 1/3 seeds, 36×), Off-script commands, Broken-command loop, Wrap-up | |
+
+- The K = 8 fits contain the robust part as well, in every seed: broken-edit loop
+  (same/similar, 2.8–6.6×), lost searching (similar, 10–11×), run once (same), and first
+  edit / reading code.
+- The robust set (four normal-work modes plus the two traps) matches the stable states
+  that Omkar's state matching and Kazedaa's exp02b found at K = 8.
+
+**Conclusions:**
+- **Prediction:** K = 8 stays the reference. K = 14 adds nothing at the primary endpoint
+  and nothing robust anywhere else.
+- **Interpretation:**
+  - Use parallel_dev's mode names where they reproduce. Six named modes reappear in
+    every seed on a different parser and different splits: four normal-work modes plus
+    the broken-edit loop and lost searching.
+  - Report **stuck searching** (22× in `hmm_modes.md`, the strongest ratio) with care: it
+    reappears in only 1 of 3 seeds. The same applies to the other loops in the last two
+    rows of the table.
+  - The `idle` loop is a 15th behaviour that only `main`'s parser can see.
 
 ## 5. What this means for the report
 
@@ -165,6 +242,7 @@ python scripts/experiments/exp04_k14_modes.py          # K = 8 / 14, seeds 0-2, 
 - Cite parallel_dev's E0 as a second manual validation round and E5–E7 as an exploratory
   replication: same direction and similar size, on a different pipeline.
 - The 14 named modes are a richer description than the 2 stable traps on `main`. Use
-  them in the report only as far as §4 (K3) shows that they reproduce on `main`'s data.
+  them in the report only as far as they reproduce on `main`'s data (§4, K3): six modes
+  in every seed. Stuck searching should not be a headline claim.
 - The K disagreement is itself a finding: likelihood and distinctness keep improving with
   K while prediction doesn't (`docs/REPORT_MATERIAL.md` §11b).

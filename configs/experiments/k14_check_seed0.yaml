@@ -1,0 +1,31 @@
+# Seed-0-only copy of k14_check.yaml, run first so a complete CV result exists early
+# (like Omkar's one-seed k_selection). Same models and pairs; the 3-seed run is k14_check.
+# Does the parallel_dev line's K = 14 (archive/parallel_dev, dev_docs/16) hold up under the
+# protocol? CV ONLY: test was used once by final_comparison, so this is a supplementary
+# development result, never a test claim.
+# Questions (fixed before running):
+#  K1 Prediction: is K = 14 better than the reference K = 8, with and without behaviour
+#     features?   hmm_hist+behavior_all vs hmm_hist+behavior_K14; hmm_hist_all vs hmm_hist_K14
+#  K2 Does K = 14 change the comparison with n-grams?   ngram+behavior vs hmm_hist+behavior_K14
+# Omkar's k_selection (branch omkar; docs/REPORT_MATERIAL.md §11b) covered K = 4..12 and 16
+# with one seed and chose K = 8; it did not include 14. Here: 3 seeds, as for the references.
+# The interpretation half (are the 14 modes distinct and reproducible on main's data, and
+# do they match parallel_dev's named modes?) is scripts/experiments/exp04_k14_modes.py.
+# The K = 8 rows reuse the cached HMMs of zoo_hmm_family / zoo_neural (same specs).
+# Pre-fit the K = 14 HMMs in parallel first (about 8 min per fit, 15 fits):
+#   scripts/prefit_cache.py configs/experiments/k14_check.yaml --fold <k> --worker <w> ...
+# Report pooled AND within-issue AUROC (dev_docs/13).
+name: k14_check_seed0
+seeds: [0]
+models:
+  - {name: ngram+behavior, type: feature_lr, groups: [ngram, behavior, context]}
+  - {name: hmm_hist_all, type: feature_lr, groups: [hmm, hmm_hist], hmm: {K: 8}, hmm_data: all}
+  - {name: hmm_hist_K14, type: feature_lr, groups: [hmm, hmm_hist], hmm: {K: 14}, hmm_data: all}
+  - {name: hmm_hist+behavior_all, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
+     hmm: {K: 8}, hmm_data: all}
+  - {name: hmm_hist+behavior_K14, type: feature_lr, groups: [hmm, hmm_hist, behavior, context],
+     hmm: {K: 14}, hmm_data: all}
+paired:
+  - [hmm_hist+behavior_all, hmm_hist+behavior_K14]   # K1
+  - [hmm_hist_all, hmm_hist_K14]                     # K1, HMM alone
+  - [ngram+behavior, hmm_hist+behavior_K14]          # K2
