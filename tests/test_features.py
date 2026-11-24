@@ -58,3 +58,22 @@ def test_feature_shapes_and_meaning():
     assert mk[2] == 1                              # last symbol is 2
     assert np.isclose(mk[10 + 1], 0.75)            # 3 of 4 steps are symbol 1
     assert np.isclose(mk[-1], 2 / 3)               # 2 of 3 consecutive pairs repeat
+
+
+def test_within_group_pair_counts_match_brute_force():
+    from hmm_agents.evaluate import concordant, pair_counts
+    rng = np.random.default_rng(1)
+    n = 60
+    P = rng.integers(0, 5, size=(n, 2)).astype(float)     # integer scores -> plenty of ties
+    y = rng.random(n) < 0.6
+    issue = rng.integers(0, 6, n)
+    group = issue * 2 + rng.integers(0, 2, n)              # sub-groups inside each issue
+    C, N = pair_counts(P, y, group, issue)
+    for i in range(issue.max() + 1):
+        pairs = [(a, b) for a in range(n) for b in range(n)
+                 if y[a] and not y[b] and group[a] == group[b] and issue[a] == i]
+        assert N[i] == len(pairs)
+        for j in range(2):
+            brute = sum((P[a, j] > P[b, j]) + 0.5 * (P[a, j] == P[b, j]) for a, b in pairs)
+            assert C[i, j] == brute
+    assert concordant(np.array([1.0, 2.0]), np.array([1.0, 0.0, 3.0])) == 1.5 + 2.0

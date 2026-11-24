@@ -31,6 +31,10 @@ python scripts/02_preprocess.py            # parse -> data/processed/runs.parque
 python scripts/03_train_hmm.py             # Baum-Welch for each K, pick K on validation
 python scripts/04_interpret.py             # Viterbi, state occupancy, transition diffs
 python scripts/05_early_prediction.py      # prefix features -> logistic regression (val)
+python scripts/05b_bootstrap_ci.py          # issue-level bootstrap CIs + paired differences
+python scripts/06_class_conditional.py      # class-conditional HMM / Markov (generative classifier)
+python scripts/05b_bootstrap_ci.py --tag cc
+python scripts/07_within_issue.py           # same-issue pairs only (--tag cc for script 06)
 python scripts/05_early_prediction.py --eval-split test   # ONLY for the final report
 python scripts/validate_parser.py --n 20   # sheet for the manual parser check
 ```
@@ -51,7 +55,7 @@ src/hmm_agents/
   viz.py                    report figures
 scripts/                    numbered pipeline steps (see above)
 tests/                      brute-force + hmmlearn checks of the HMM, parser and split tests
-docs/                       parser validation sheets, notes
+docs/                       parser validation, HMM modes, experiment_log.md (every experiment)
 data/ models/ results/      generated, git-ignored
 ```
 

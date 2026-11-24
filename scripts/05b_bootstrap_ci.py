@@ -17,21 +17,7 @@ import pandas as pd
 from scipy.stats import rankdata
 
 from hmm_agents.config import load_config
-
-# (A, B): is A better than B?
-COMPARISONS = [
-    ("hmm+behavior", "behavior"),         # does the HMM add anything to the counts?
-    ("hmm", "markov"),                    # do hidden states beat the plain symbol chain?
-    ("hmm+behavior", "markov+behavior"),  # same question, on top of the counts
-    ("hmm", "hmm_snapshot"),              # does memory of earlier beliefs help?
-    ("hmm", "behavior"),                  # HMM alone vs hand-made counts
-    # class-conditional models (06_class_conditional.py)
-    ("cc_hmm_raw", "cc_markov_raw"),      # pure generative classifiers: HMM vs Markov
-    ("cc_hmm", "cc_markov"),
-    ("cc_hmm+behavior", "cc_markov+behavior"),
-    ("cc_hmm+behavior", "behavior"),      # does the class-conditional HMM add to the counts?
-    ("cc_hmm", "hmm"),                    # supervised vs unsupervised HMM
-]
+from hmm_agents.evaluate import COMPARISONS
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--config", default=None)
