@@ -1,9 +1,8 @@
-"""Model registry: experiment configs refer to models by `type`."""
 from __future__ import annotations
 
 from .base import FailurePredictor, group_holdout, prefix_view
 from .feature_lr import FeatureLR
-from .neural import NeuralSeq  # torch is imported lazily; only needed to fit
+from .neural import NeuralSeq
 
 REGISTRY: dict[str, type[FailurePredictor]] = {
     "feature_lr": FeatureLR,

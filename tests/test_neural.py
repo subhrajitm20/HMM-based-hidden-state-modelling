@@ -1,15 +1,13 @@
-"""Neural sequence models (models/neural.py, dev_docs/15): causality / leakage check,
-learning a planted signal, HMM/LDS inputs, cache sharing, save/load. Skipped without torch."""
 import numpy as np
 import pandas as pd
 import pytest
 
 torch = pytest.importorskip("torch")
 
-import hmm_agents.models.feature_lr as fl  # noqa: E402
-from hmm_agents.features import clear_feature_cache  # noqa: E402
-from hmm_agents.models import FailurePredictor, build_model, prefix_view  # noqa: E402
-from hmm_agents.runner import check_prefix_invariance  # noqa: E402
+import hmm_agents.models.feature_lr as fl
+from hmm_agents.features import clear_feature_cache
+from hmm_agents.models import FailurePredictor, build_model, prefix_view
+from hmm_agents.runner import check_prefix_invariance
 
 ACTS = ["inspect", "edit", "test", "submit", "other", "idle"]
 FAST = {"hidden": 8, "max_epochs": 6, "patience": 6, "batch_size": 64, "n_threads": 1}
@@ -18,7 +16,6 @@ TINY_LDS = {"d": 2, "n_iter": 3, "max_train_runs": None}
 
 
 def _runs(n=400, seed=0):
-    """Failing runs make more errors from step 3 on: learnable, but only from the steps."""
     rng = np.random.default_rng(seed)
     rows = []
     for i in range(n):
@@ -53,12 +50,12 @@ def _fit(spec, r, prefixes=(3, 5)):
      "hmm": TINY_HMM, "lds": TINY_LDS},
 ])
 def test_neural_variants_are_causal(spec, tmp_path, monkeypatch):
-    monkeypatch.setattr(fl, "ROOT", tmp_path)  # HMM / LDS cache inside tmp
+    monkeypatch.setattr(fl, "ROOT", tmp_path)
     r = _runs(200)
     m = _fit(spec, r)
     assert m.stochastic
     for t in (3, 5):
-        check_prefix_invariance(m, r, t)  # future steps, batch order, batch composition
+        check_prefix_invariance(m, r, t)
         p = m.predict_proba(prefix_view(r[r.n_steps > t], t), t)
         assert ((p > 0) & (p < 1)).all()
     with pytest.raises(ValueError, match="prefixes up to"):
@@ -76,7 +73,7 @@ def test_gru_learns_planted_signal(tmp_path, monkeypatch):
     alive = te[te.n_steps > 10]
     auc = roc_auc_score(~alive.target.to_numpy(), m.predict_proba(prefix_view(alive, 10), 10))
     assert auc > 0.8
-    assert m.history_[m.best_epoch_ - 1] == min(m.history_)  # best epoch kept
+    assert m.history_[m.best_epoch_ - 1] == min(m.history_)
 
 
 def test_neural_shares_hmm_and_lds_cache_with_feature_lr(tmp_path, monkeypatch):
@@ -89,7 +86,7 @@ def test_neural_shares_hmm_and_lds_cache_with_feature_lr(tmp_path, monkeypatch):
     cache = tmp_path / "models" / "cache"
     before = sorted(p.name for p in cache.iterdir())
     nn_model = _fit({"name": "g", "inputs": ["hmm", "lds"], "hmm": TINY_HMM, "lds": TINY_LDS}, r, [5])
-    assert sorted(p.name for p in cache.iterdir()) == before  # loaded, not refitted
+    assert sorted(p.name for p in cache.iterdir()) == before
     assert np.allclose(nn_model.hmm_.transmat_, lr.hmm_.transmat_)
     assert np.allclose(nn_model.lds_.A, lr.lds_.A)
 
@@ -99,15 +96,13 @@ def test_neural_save_load_and_seed_determinism(tmp_path, monkeypatch):
     r = _runs(150)
     a, b = _fit({"name": "g"}, r), _fit({"name": "g"}, r)
     pv = prefix_view(r[r.n_steps > 5], 5)
-    assert np.allclose(a.predict_proba(pv, 5), b.predict_proba(pv, 5))  # same seed, same model
+    assert np.allclose(a.predict_proba(pv, 5), b.predict_proba(pv, 5))
     a.save(tmp_path / "g.pkl")
     assert np.allclose(FailurePredictor.load(tmp_path / "g.pkl").predict_proba(pv, 5),
                        a.predict_proba(pv, 5))
 
 
 def test_cnn_receptive_field(tmp_path, monkeypatch):
-    """The cnn output at t sees exactly steps t-R+1..t: changing step 1 must not move a
-    window-7 prediction at t = 10, but must move the full-window (R = 31) one."""
     monkeypatch.setattr(fl, "ROOT", tmp_path)
     r = _runs(200)
     short = _fit({"name": "cnn_w7", "arch": "cnn", "dilations": [1, 1, 1]}, r, (3, 10))

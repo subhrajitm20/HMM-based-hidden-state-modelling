@@ -1,4 +1,3 @@
-"""State distinctness and cross-fit matching (state_match.py, ported from parallel_dev)."""
 import numpy as np
 import pytest
 
@@ -19,7 +18,7 @@ def test_hellinger_bounds_and_symmetry():
     assert H.shape == (4, 3) and (H >= 0).all() and (H <= 1 + 1e-12).all()
     assert np.allclose(hellinger(Q, P), H.T)
     assert np.allclose(np.diag(hellinger(P, P)), 0)
-    assert np.isclose(hellinger([1, 0], [0, 1])[0, 0], 1.0)  # disjoint support
+    assert np.isclose(hellinger([1, 0], [0, 1])[0, 0], 1.0)
     with pytest.raises(ValueError, match="symbol counts"):
         hellinger(P, Q[:, :5])
 
@@ -44,8 +43,6 @@ def test_match_states_recovers_a_permutation():
 
 
 def test_match_states_uses_stickiness_for_lookalike_states():
-    """Two states emit the same symbols and differ only in how long they last; matching
-    by emissions alone is a coin flip, the stay term decides it."""
     B = np.array([[0.5, 0.5, 0.0], [0.5, 0.5, 0.0], [0.0, 0.0, 1.0]]) * 0.97 + 0.01
     A = np.array([[0.995, 0.004, 0.001], [0.3, 0.6, 0.1], [0.2, 0.2, 0.6]])
     swap = [1, 0, 2]
@@ -54,7 +51,6 @@ def test_match_states_uses_stickiness_for_lookalike_states():
 
 
 def test_match_states_across_symbol_counts():
-    """A 12-symbol fit vs a 10-symbol fit: compared on the 10 shared ids."""
     rng = np.random.default_rng(2)
     A, B10 = _random_stochastic(rng, (4, 4)), _random_stochastic(rng, (4, 10))
     B12 = np.hstack([B10 * 0.9, np.full((4, 2), 0.05)])
@@ -69,7 +65,6 @@ def _hmm(pi, A, B):
 
 
 def test_distinctness_flags_rare_and_duplicate_states():
-    # states 0 and 1 are near-identical; state 2 emits a symbol that never occurs
     hmm = _hmm([0.5, 0.49, 0.01],
                [[0.50, 0.49, 0.01], [0.44, 0.55, 0.01], [0.10, 0.10, 0.80]],
                [[0.90, 0.09, 0.01], [0.88, 0.11, 0.01], [0.01, 0.01, 0.98]])

@@ -1,5 +1,3 @@
-"""Gaussian LDS (Kalman filter + EM): EM is monotone; the filter's log-likelihood equals
-the exact joint-Gaussian density; filtering is causal."""
 import numpy as np
 from scipy.stats import multivariate_normal
 

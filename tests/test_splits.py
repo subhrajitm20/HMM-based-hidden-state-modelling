@@ -1,4 +1,3 @@
-"""Frozen split table: grouping, determinism, stability under subsets, hash fallback."""
 from collections import Counter
 
 import pandas as pd
@@ -35,7 +34,6 @@ def test_build_proportions():
 
 
 def test_lookup_ignores_which_runs_are_present():
-    """Dropping runs/issues (parser, min_steps, shards) must not move any issue."""
     m = _meta()
     frozen = build_split_table(m, **FRAC, seed=0).set_index("instance_id")["split"]
     sub = m[m.index % 3 != 0].reset_index(drop=True)

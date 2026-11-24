@@ -1,60 +1,3 @@
-"""Prefix features + logistic regression: the context, behaviour and HMM baselines.
-
-One LR per prefix length t, each trained on the train runs still going after t steps
-(the same population it is evaluated on).
-
-Feature groups:
-    context   log issue length
-    behavior  hand-built prefix counts (features.BEHAVIOR_FEATURES)
-    hmm       filtered P(z_t = k | x_1..t) + mean log-lik per step
-    hmm_hist  trap-history summary of the filtered posteriors (dev_docs/08)
-    ngram     symbol unigram + bigram frequencies of the prefix (plain sequence baseline)
-    trigram   symbol trigram frequencies; only trigrams present in >= trigram_min_frac of
-              the training prefixes at that t are kept (chosen in fit, per t)
-
-HMM groups need an HMM. Where it and the LR are fitted is set by `hmm_data`:
-    "split" (default)  HMM on the train runs whose frozen split is `hmm_train`, LR on those
-                       that are `clf_train`, so the LR never sees in-sample HMM features.
-                       Each part gets half the data (docs/PROTOCOL.md §2 allows this).
-    "all"              HMM and LR both on all train runs (checklist 7c). The HMM is
-                       unsupervised, so no labels leak; the LR's training features are
-                       in-sample for the HMM, which can only hurt held-out scores, never
-                       inflate them (held-out folds / val are unseen by both).
-Classifier (checklist 15, 17):
-    classifier: "lr" (default, logistic regression) or "hgb" (sklearn histogram gradient
-                boosting; deterministic: no subsampling, no early stopping)
-    landmark:   False (default) = one classifier per t. True = ONE classifier over the
-                stacked (run, t) rows of all prefixes, with log t as an input (for "lr",
-                also every feature x log t, so effects can change smoothly with t). This
-                is a landmark "supermodel" (van Houwelingen 2007), the discrete-time
-                survival-style alternative to per-t models.
-
-HMM variants (in the `hmm` settings):
-    alphabet: "base" (12 symbols) or "rich" (symbol x repeat_cmd x new_file x passed = 96,
-              encoding.rich_symbols; checklist 17b)
-    n_phases: 1 (plain HMM) or P > 1: explicit-duration HMM with P Coxian phases per
-              state (hmm.PhaseHMM; checklist 18). Features use the macro-state posterior.
-              EM starts at the cached plain HMM of the same runs and settings (restart 0);
-              `phase_n_init` (default 1) restarts in total.
-
-Linear dynamical system (checklist 18b):
-    lds       Kalman filter on the 19-D step encoding (lds.GaussianLDS, `lds` settings):
-              last filtered latent mean, mean of the filtered means over the prefix (its
-              "history"), and log-likelihood per step. Unsupervised; fitted on the same
-              runs as the HMM would be (`hmm_data`). Cached like HMMs.
-
-Supervised generative groups (models/generative.py; checklist 15b, 16):
-    markov    class-conditional Markov chain log-likelihood ratio (`scorers.markov`)
-    cchmm     class-conditional HMM (shared emissions) log-likelihood ratio; initialised
-              from the unsupervised HMM, so it needs one (`hmm` settings)
-    They use labels, so the LR's training rows get OUT-OF-FOLD scores: the scorer is
-    cross-fitted over `crossfit_folds` issue-grouped folds of the LR's training runs,
-    and refitted on all of them for prediction.
-
-Fitted HMMs are cached in
-models/cache/ by a hash of their exact training issues and settings, so CV folds and
-sibling models (hmm, hmm_hist, ...) share them.
-"""
 from __future__ import annotations
 
 import hashlib
@@ -86,7 +29,6 @@ HGB_DEFAULTS = {"max_iter": 200, "learning_rate": 0.05, "max_leaf_nodes": 31,
                 "min_samples_leaf": 50, "l2_regularization": 1.0, "early_stopping": False}
 HMM_DEFAULTS = {"K": 8, "n_init": 10, "n_iter": 100, "tol": 1e-4, "pseudocount": 0.01,
                 "max_train_runs": 8000, "max_len": 150, "path": None}
-# variant settings; left out of the cache key at their defaults, so existing caches stay valid
 LDS_DEFAULTS = {"d": 4, "n_iter": 30, "tol": 1e-4, "max_train_runs": 8000, "max_len": 150}
 HMM_VARIANT_DEFAULTS = {"alphabet": "base", "n_phases": 1, "phase_n_init": 1}
 
@@ -98,9 +40,6 @@ def hmm_symbols(runs: pd.DataFrame, alphabet: str, t: int | None = None) -> list
 
 
 class WithinModelScaler:
-    """z-score each column with the acting model's train mean/std (global stats for
-    unseen models). Same math as the pre-protocol 05 script (verified in dev_docs/09)."""
-
     def fit(self, X: pd.DataFrame, model_name: pd.Series) -> "WithinModelScaler":
         X = X.astype(float)
         self.g_mu = X.mean()
@@ -130,7 +69,6 @@ def _hmm_cache_key(issues: list[str], settings: dict, seed: int) -> str:
 
 def hmm_cache_path(runs: pd.DataFrame, settings: dict, seed: int,
                    cache_dir: Path | None = None) -> Path:
-    """Where fit_or_load_hmm caches the HMM for these runs / settings / seed."""
     s = {**HMM_DEFAULTS, **HMM_VARIANT_DEFAULTS, **settings}
     fit_settings = {k: v for k, v in s.items()
                     if k != "path" and not (k in HMM_VARIANT_DEFAULTS and v == HMM_VARIANT_DEFAULTS[k])}
@@ -147,8 +85,6 @@ def lds_cache_path(runs: pd.DataFrame, settings: dict, seed: int,
 
 def fit_or_load_hmm(runs: pd.DataFrame, settings: dict, seed: int,
                     cache_dir: Path | None = None) -> CategoricalHMM:
-    """Fit a CategoricalHMM on `runs` exactly as 03_train_hmm.py does (sample
-    max_train_runs, cut to max_len), or load it from the cache."""
     s = {**HMM_DEFAULTS, **HMM_VARIANT_DEFAULTS, **settings}
     cls = PhaseHMM if s["n_phases"] > 1 else CategoricalHMM
     if s.get("path"):
@@ -167,7 +103,7 @@ def fit_or_load_hmm(runs: pd.DataFrame, settings: dict, seed: int,
               pseudocount=s["pseudocount"], random_state=seed)
     hmm = PhaseHMM(s["K"], s["n_phases"], **kw) if s["n_phases"] > 1 else \
         CategoricalHMM(n_states=s["K"], **kw)
-    if s["n_phases"] > 1:  # start EM at the cached plain HMM of the same runs (same K)
+    if s["n_phases"] > 1:
         base_settings = {k: v for k, v in settings.items() if k not in ("n_phases", "phase_n_init")}
         base = fit_or_load_hmm(runs, base_settings, seed, cache_dir)
         hmm.init_params = PhaseHMM.params_from_hmm(base, s["n_phases"])
@@ -208,10 +144,6 @@ class FeatureLR(FailurePredictor):
                  classifier: str = "lr", clf_params: dict | None = None,
                  landmark: bool = False, scorers: dict | None = None,
                  crossfit_folds: int = 5, lds: dict | None = None, seed: int = 0):
-        """fit_on: which train runs the LR uses when no HMM is involved: "all" (the
-        protocol default) or "clf_train" (only to reproduce pre-protocol results).
-        hmm_data: with HMM groups, "split" (HMM on hmm_train, LR on clf_train) or "all"
-        (both on all train runs). See the module docstring."""
         self.name, self.groups, self.C, self.class_weight = name, list(groups), C, class_weight
         self.normalize, self.fit_on, self.seed = normalize_within_model, fit_on, seed
         self.trigram_min_frac = trigram_min_frac
@@ -230,7 +162,6 @@ class FeatureLR(FailurePredictor):
         self.needs_hmm = bool((HMM_GROUPS | {"cchmm"}) & set(self.groups))
         self.needs_lds = "lds" in self.groups
         self.lds_settings = {**LDS_DEFAULTS, **(lds or {})} if self.needs_lds else None
-        # only the HMM (and its refinements) and the LDS depend on the seed
         self.stochastic = self.needs_hmm or self.needs_lds
         self.hmm_settings = ({**HMM_DEFAULTS, **HMM_VARIANT_DEFAULTS, **(hmm or {})}
                              if self.needs_hmm else None)
@@ -242,7 +173,6 @@ class FeatureLR(FailurePredictor):
         if unknown:
             raise ValueError(f"unknown feature groups {unknown}")
 
-    # ------------------------------------------------------------------ features
     def _K(self) -> int:
         return getattr(self.hmm_, "n_macro", self.hmm_.n_states) if self.needs_hmm else 0
 
@@ -257,8 +187,6 @@ class FeatureLR(FailurePredictor):
         return [c for g in self.groups for c in names[g]]
 
     def features(self, pv: pd.DataFrame, t: int, supervised: bool = True) -> pd.DataFrame:
-        """supervised=False leaves out the label-based groups (fit() adds out-of-fold
-        values for them instead)."""
         parts = []
         if {"context", "behavior"} & set(self.groups):
             parts.append(behavior_table(pv, t))
@@ -300,8 +228,6 @@ class FeatureLR(FailurePredictor):
         return SCORERS[g](**self.scorer_specs[g])
 
     def _crossfit(self, lr_runs, lr_y, prefixes) -> dict[int, pd.DataFrame]:
-        """Out-of-fold supervised features for every LR training run, per t (NaN rows
-        for runs not alive at t are never used). Folds group runs by issue."""
         issues = np.array(sorted(lr_runs["instance_id"].unique()))
         perm = np.random.default_rng(self.seed).permutation(len(issues))
         fold_of = dict(zip(issues[perm], np.arange(len(issues)) % self.crossfit_folds))
@@ -322,7 +248,6 @@ class FeatureLR(FailurePredictor):
                 oof[t].iloc[rows] = vals[cols].to_numpy()
         return oof
 
-    # ------------------------------------------------------------------ fit/predict
     def fit(self, runs, y_fail, prefixes):
         y_fail = np.asarray(y_fail, bool)
         if self.needs_lds:
@@ -353,7 +278,7 @@ class FeatureLR(FailurePredictor):
         for t in prefixes:
             alive = (lr_runs["n_steps"] > t).to_numpy()
             pv = prefix_view(lr_runs[alive], t)
-            if "trigram" in self.groups:  # keep trigrams seen in enough training prefixes
+            if "trigram" in self.groups:
                 present = (trigram_matrix(list(pv["symbols"]), t) > 0).mean(axis=0).A1
                 self.tri_cols_[t] = np.flatnonzero(present >= self.trigram_min_frac)
             if self.supervised:
@@ -382,8 +307,6 @@ class FeatureLR(FailurePredictor):
                                   **self.clf_params)
 
     def _with_t(self, Xn: np.ndarray, t: int) -> np.ndarray:
-        """Landmark inputs: features + log t (+ features x log t for the linear model).
-        log t is centred on log 10 so the main effects are the t = 10 effects."""
         lt = np.full((len(Xn), 1), np.log(t) - np.log(10.0))
         if self.classifier == "hgb":
             return np.hstack([Xn, lt])
@@ -398,7 +321,6 @@ class FeatureLR(FailurePredictor):
         return clf.predict_proba(Xn)[:, 1]
 
     def coefficients(self) -> pd.DataFrame | None:
-        """Per-t LR coefficients; None for trees / landmark models (nothing comparable)."""
         if self.classifier != "lr" or self.landmark:
             return None
         return pd.concat([pd.DataFrame({"method": self.name, "t": t, "feature": self.columns(t),

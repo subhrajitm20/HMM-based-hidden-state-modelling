@@ -1,42 +1,3 @@
-"""Evaluation harness: identical scoring for every early-failure predictor.
-
-Input is a predictions table, one row per (method, run, t):
-
-    method, run_id, instance_id, t, p_fail, fail, n_steps
-
-where p_fail = predicted P(run fails | first t steps), fail = true outcome, and only
-runs with n_steps > t appear (hard rule 3). Any model that can fill this table can
-be evaluated and compared; nothing here knows what the model is.
-
-Metrics per (method, t, cohort), each with an issue-level bootstrap 95% CI:
-    auroc           P(a failing run is ranked riskier than a successful one)
-    auprc_success   average precision with SUCCESS as the positive class, scored by
-                    1 - p_fail (chance level = success rate, so it is informative)
-    brier           mean squared error of p_fail (calibration + sharpness); compare
-                    with brier_prior = fail_rate * (1 - fail_rate), the score of always
-                    predicting the base rate
-plus auprc_fail (point estimate) for continuity with older results.
-
-The bootstrap resamples ISSUES (all runs of an issue together), because runs of
-the same issue are strongly correlated. `paired_diff` uses the same resamples for
-two methods, so the CI is on their difference, which is much tighter than
-comparing two separate CIs.
-
-Cohorts:
-    alive        all runs still going after t steps (the natural deployment cohort;
-                 a different population at every t)
-    fixed        runs with n_steps >= fixed_min_steps (the same runs at every t, so
-                 curves over t are comparable)
-    agent=<name> per acting model, if predictions carry an optional model_name column
-    seen_repo / unseen_repo
-                 alive runs whose repository does / doesn't appear in the training
-                 splits (measures repository leakage, dev_docs/04)
-
-`tradeoff` answers the deployment question: if we stop the riskiest q% of runs still
-going at t, how many of them were failing, what share of successful runs do we
-lose, and what share of remaining compute do we save. Random stopping is included
-as the reference.
-"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -48,17 +9,12 @@ from scipy import sparse
 PRED_COLUMNS = ["method", "run_id", "instance_id", "t", "p_fail", "fail", "n_steps"]
 
 
-# ---------------------------------------------------------------------------
-# Weighted metrics, vectorised over B weight vectors (one per bootstrap sample)
-# ---------------------------------------------------------------------------
 
 def _group_sum(M: np.ndarray, G: sparse.csr_matrix) -> np.ndarray:
-    """(B x n) dense @ (n x U) sparse -> (B x U) dense."""
     return np.asarray((G.T @ M.T).T)
 
 
 def _score_groups(score: np.ndarray) -> tuple[sparse.csr_matrix, int]:
-    """One-hot (n x U) map from rows to distinct score values, sorted ascending."""
     _, inv = np.unique(score, return_inverse=True)
     U = int(inv.max()) + 1
     G = sparse.csr_matrix((np.ones(len(score)), (np.arange(len(score)), inv)),
@@ -68,7 +24,7 @@ def _score_groups(score: np.ndarray) -> tuple[sparse.csr_matrix, int]:
 
 def _auroc_num_den(score, y, W):
     G, _ = _score_groups(score)
-    pos = _group_sum(W * y, G)              # B x U (weight of positives per score)
+    pos = _group_sum(W * y, G)
     neg = _group_sum(W * (1 - y), G)
     neg_below = np.cumsum(neg, axis=1) - neg
     return (pos * (neg_below + 0.5 * neg)).sum(axis=1), pos.sum(axis=1) * neg.sum(axis=1)
@@ -76,12 +32,6 @@ def _auroc_num_den(score, y, W):
 
 def weighted_auroc(score: np.ndarray, y: np.ndarray, W: np.ndarray,
                    strata: np.ndarray | None = None) -> np.ndarray:
-    """AUROC (ties count 1/2, as in sklearn) for each row of weights W (B x n).
-
-    strata: if given (CV fold of each row), only pairs WITHIN the same stratum are
-    compared. Needed for pooled out-of-fold predictions: each fold's model has its own
-    intercept, which is anti-correlated with the held-out fold's fail rate, and pooling
-    across folds then biases AUROC downward (dev_docs/10)."""
     W = np.atleast_2d(W)
     if strata is None:
         num, den = _auroc_num_den(score, y, W)
@@ -97,13 +47,6 @@ def weighted_auroc(score: np.ndarray, y: np.ndarray, W: np.ndarray,
 
 def weighted_auroc_within(score: np.ndarray, y: np.ndarray, W: np.ndarray,
                            groups: np.ndarray) -> np.ndarray:
-    """AUROC over pairs of runs from the SAME group only (vectorised; groups = issue).
-
-    Within-issue AUROC asks "does the model rank the failing runs of an issue above its
-    successful runs?", i.e. run-level signal with issue difficulty factored out. Pooled
-    AUROC also rewards ranking hard issues above easy ones (arXiv 2610.05572). Groups
-    with only one outcome contribute no pairs. Each group's pairs are weighted by the
-    product of the bootstrap weights, so a group drawn c times counts c^2."""
     W = np.atleast_2d(W)
     _, gi = np.unique(groups, return_inverse=True)
     _, rk = np.unique(score, return_inverse=True)
@@ -111,12 +54,12 @@ def weighted_auroc_within(score: np.ndarray, y: np.ndarray, W: np.ndarray,
     ukey, inv = np.unique(gi.astype(np.int64) * R + rk, return_inverse=True)
     U, n = len(ukey), len(score)
     G = sparse.csr_matrix((np.ones(n), (np.arange(n), inv)), shape=(n, U))
-    pos, neg = _group_sum(W * y, G), _group_sum(W * (1 - y), G)        # B x U
+    pos, neg = _group_sum(W * y, G), _group_sum(W * (1 - y), G)
     cneg = np.cumsum(neg, axis=1)
-    ug = ukey // R                                                       # group of each key
-    first = np.r_[0, np.flatnonzero(np.diff(ug)) + 1]                    # first key per group
+    ug = ukey // R
+    first = np.r_[0, np.flatnonzero(np.diff(ug)) + 1]
     start = first[np.searchsorted(first, np.arange(U), side="right") - 1]
-    neg_below = cneg - neg - (cneg[:, start] - neg[:, start])           # within the group
+    neg_below = cneg - neg - (cneg[:, start] - neg[:, start])
     num = (pos * (neg_below + 0.5 * neg)).sum(axis=1)
     S = sparse.csr_matrix((np.ones(U), (np.arange(U), np.searchsorted(first, np.arange(U),
                           side="right") - 1)), shape=(U, len(first)))
@@ -126,9 +69,8 @@ def weighted_auroc_within(score: np.ndarray, y: np.ndarray, W: np.ndarray,
 
 
 def weighted_average_precision(score: np.ndarray, y: np.ndarray, W: np.ndarray) -> np.ndarray:
-    """Average precision (sklearn's step definition) for each row of weights W."""
     W = np.atleast_2d(W)
-    G, _ = _score_groups(-score)                       # descending score = ascending -score
+    G, _ = _score_groups(-score)
     tp = _group_sum(W * y, G)
     fp = _group_sum(W * (1 - y), G)
     ctp, cfp = np.cumsum(tp, axis=1), np.cumsum(fp, axis=1)
@@ -144,15 +86,12 @@ def weighted_brier(p: np.ndarray, y: np.ndarray, W: np.ndarray) -> np.ndarray:
 
 
 def _ci(b: np.ndarray) -> tuple[float, float]:
-    """95% percentile interval ignoring NaN draws (NaN, NaN if every draw is NaN, e.g.
-    within-issue AUROC on a cohort with no issue that has both outcomes)."""
     b = b[~np.isnan(b)]
     return tuple(np.percentile(b, [2.5, 97.5])) if len(b) else (np.nan, np.nan)
 
 
 def issue_bootstrap_weights(instance_ids: np.ndarray, n_boot: int, seed: int,
                             chunk: int = 250):
-    """Yield (b x n) weight chunks: each row = how often each run's issue was drawn."""
     issues, idx = np.unique(instance_ids, return_inverse=True)
     rng = np.random.default_rng(seed)
     n_iss = len(issues)
@@ -162,14 +101,7 @@ def issue_bootstrap_weights(instance_ids: np.ndarray, n_boot: int, seed: int,
         yield counts[:, idx].astype(float)
 
 
-# ---------------------------------------------------------------------------
-# Metric tables
-# ---------------------------------------------------------------------------
 
-# s = per-row CV fold (or None); i = per-row instance_id. AUROC is computed within folds;
-# auroc_wi within issues (an issue lies in one fold, so it is within-fold too). AUPRC and
-# Brier are pooled (Brier is per-row; AP has no standard within-stratum form, and the
-# fold-intercept bias it suffers is small for the models compared here).
 METRICS = {
     "auroc": lambda p, y, W, s=None, i=None: weighted_auroc(p, y, W, s),
     "auroc_wi": lambda p, y, W, s=None, i=None: weighted_auroc_within(p, y, W, i),
@@ -201,13 +133,12 @@ def _point_and_boot(g: pd.DataFrame, n_boot: int, seed: int) -> dict[str, float]
 
 def add_cohorts(pred: pd.DataFrame, fixed_min_steps: int,
                 seen_repos: set[str] | None) -> pd.DataFrame:
-    """Long table with a `cohort` column (rows are duplicated across cohorts)."""
     parts = [pred.assign(cohort="alive"),
              pred[pred.n_steps >= fixed_min_steps].assign(cohort="fixed")]
     if seen_repos is not None:
         seen = pred["instance_id"].map(repo_of).isin(seen_repos)
         parts += [pred[seen].assign(cohort="seen_repo"), pred[~seen].assign(cohort="unseen_repo")]
-    if "model_name" in pred.columns:  # optional column: per acting model (scope, §9)
+    if "model_name" in pred.columns:
         parts += [g.assign(cohort=f"agent={m}") for m, g in pred.groupby("model_name")]
     return pd.concat(parts, ignore_index=True)
 
@@ -224,7 +155,6 @@ def training_repos(split_file: Path) -> set[str]:
 def compute_metrics(pred: pd.DataFrame, n_boot: int = 1000, seed: int = 0,
                     fixed_min_steps: int = 31,
                     seen_repos: set[str] | None = None) -> pd.DataFrame:
-    """One row per (method, cohort, t) with point estimates and 95% CIs."""
     check_predictions(pred)
     rows = []
     for (method, cohort, t), g in add_cohorts(pred, fixed_min_steps, seen_repos).groupby(
@@ -233,9 +163,7 @@ def compute_metrics(pred: pd.DataFrame, n_boot: int = 1000, seed: int = 0,
             continue
         rows.append({"method": method, "cohort": cohort, "t": t, "n_runs": len(g),
                      "n_issues": g["instance_id"].nunique(), "fail_rate": g["fail"].mean(),
-                     # issues with both outcomes among these runs (the only ones auroc_wi uses)
                      "n_issues_mixed": int((g.groupby("instance_id")["fail"].nunique() == 2).sum()),
-                     # Brier of always predicting the cohort's fail rate (reference)
                      "brier_prior": g["fail"].mean() * (1 - g["fail"].mean()),
                      **_point_and_boot(g, n_boot, seed)})
     return pd.DataFrame(rows)
@@ -244,8 +172,6 @@ def compute_metrics(pred: pd.DataFrame, n_boot: int = 1000, seed: int = 0,
 def paired_diff(pred: pd.DataFrame, method_a: str, method_b: str, n_boot: int = 1000,
                 seed: int = 0, fixed_min_steps: int = 31,
                 seen_repos: set[str] | None = None) -> pd.DataFrame:
-    """metric(b) - metric(a) per (cohort, t), with a paired issue-bootstrap CI and the
-    share of resamples in which b is better (for brier, lower is better)."""
     check_predictions(pred)
     sub = pred[pred.method.isin([method_a, method_b])]
     wide = sub.pivot_table(index=["run_id", "t"], columns="method", values="p_fail")
@@ -278,9 +204,6 @@ def paired_diff(pred: pd.DataFrame, method_a: str, method_b: str, n_boot: int = 
 
 
 def tradeoff(pred: pd.DataFrame, stop_fracs=(0.05, 0.1, 0.2, 0.3, 0.5)) -> pd.DataFrame:
-    """Stop the riskiest q of runs alive at t. Compute = remaining steps (n_steps - t).
-    With a `fold` column (CV), the riskiest q is taken within each fold, since each
-    fold's model would be deployed on its own."""
     rows = []
     for (method, t), g in pred.groupby(["method", "t"], sort=True):
         fail = g["fail"].to_numpy(bool)
@@ -300,8 +223,6 @@ def tradeoff(pred: pd.DataFrame, stop_fracs=(0.05, 0.1, 0.2, 0.3, 0.5)) -> pd.Da
                 "failures_caught": (fail & stop).sum() / max(fail.sum(), 1),
                 "successes_lost": (~fail & stop).sum() / max((~fail).sum(), 1),
                 "compute_saved": remaining[stop].sum() / remaining.sum(),
-                # random stopping: precision = fail_rate, successes lost = q,
-                # compute saved ~ q (in expectation)
             })
     return pd.DataFrame(rows)
 
@@ -310,10 +231,6 @@ ORACLE_METHOD = "oracle:issue_difficulty"
 
 
 def issue_difficulty_oracle(pred: pd.DataFrame) -> pd.DataFrame:
-    """Reference, NOT a model: p_fail = the issue's fail rate over all its runs in the
-    table (it uses held-out labels). Constant within an issue, so its within-issue AUROC
-    is exactly 0.5; its pooled AUROC shows how much of a pooled score issue difficulty
-    alone can explain. Slightly optimistic: each run's own label is in its issue's rate."""
     base = pred[pred["method"] != ORACLE_METHOD].drop_duplicates(["run_id", "t"]).copy()
     rate = base.drop_duplicates("run_id").groupby("instance_id")["fail"].mean()
     base["p_fail"] = base["instance_id"].map(rate).astype(float)
@@ -335,7 +252,6 @@ def check_predictions(pred: pd.DataFrame) -> None:
 
 def format_metrics(metrics: pd.DataFrame, cohort: str = "alive",
                    metric: str = "auroc") -> pd.DataFrame:
-    """Wide table: rows = t, columns = methods, cells = 'point [lo, hi]'."""
     m = metrics[metrics.cohort == cohort].copy()
     m["cell"] = [f"{r[metric]:.3f} [{r[metric + '_lo']:.3f}, {r[metric + '_hi']:.3f}]"
                  for _, r in m.iterrows()]
@@ -344,7 +260,6 @@ def format_metrics(metrics: pd.DataFrame, cohort: str = "alive",
 
 def print_report(metrics: pd.DataFrame, trade: pd.DataFrame | None = None,
                  paired: pd.DataFrame | None = None) -> None:
-    """Human-readable summary of what the harness wrote to disk."""
     pd.set_option("display.width", 250)
     pd.set_option("display.max_columns", None)
     alive = metrics[metrics.cohort == "alive"]

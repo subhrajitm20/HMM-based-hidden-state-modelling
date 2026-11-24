@@ -1,6 +1,3 @@
-"""End-to-end test of the protocol runner on a tiny synthetic project in a temp dir:
-CV with a tuning grid and multiple seeds, then val reusing the tuned config, saved models,
-logging, the test guard, and rescoring. Never touches the real data, results or logs."""
 import copy
 
 import numpy as np
@@ -26,7 +23,7 @@ def _project(tmp_path):
         for r in range(6):
             L = int(rng.integers(6, 35))
             fail = rng.random() < 0.75
-            errs = rng.random(L) < (0.55 if fail else 0.2)  # learnable signal
+            errs = rng.random(L) < (0.55 if fail else 0.2)
             acts = rng.choice(ACTS, L)
             rows.append({"run_id": len(rows), "instance_id": iss, "model_name": "m",
                          "target": not fail, "exit_status": "x", "issue_len": 50 + k,
@@ -73,17 +70,16 @@ EXP = {
 
 
 def test_runner_end_to_end(tmp_path, monkeypatch):
-    monkeypatch.setattr(fl, "ROOT", tmp_path)  # HMM cache inside tmp
+    monkeypatch.setattr(fl, "ROOT", tmp_path)
     runs, cfg = _project(tmp_path)
     res = tmp_path / "results" / "e2e"
 
-    # --- CV: grid tuned with seed 0, deterministic model fitted once, HMM model per seed
     cv = run_experiment(copy.deepcopy(EXP), cfg, "cv")
     pred = pd.read_parquet(cv / "predictions.parquet")
     assert set(pred.method) == {"behavior", "hmm_hist@s0", "hmm_hist@s1"}
     assert "fold" in pred and pred.fold.notna().all()
     train_ids = set(runs[runs.split.isin(["hmm_train", "clf_train"])].run_id)
-    assert set(pred.run_id) <= train_ids  # CV never scores val/test runs
+    assert set(pred.run_id) <= train_ids
     assert (pred.n_steps > pred.t).all()
     tuned = yaml.safe_load((res / "cv" / "tuning.yaml").read_text())
     assert tuned["behavior"]["C"] in (0.01, 1.0)
@@ -95,12 +91,11 @@ def test_runner_end_to_end(tmp_path, monkeypatch):
     conf = yaml.safe_load((cv / "config.yaml").read_text())
     assert conf["leakage_check"] == "passed" and "runs_parquet_sha" in conf["provenance"]
     assert (cv / "auroc_vs_t.png").exists()
-    assert not (tmp_path / "logs" / "val_runs.log").exists()  # CV is not a val access
+    assert not (tmp_path / "logs" / "val_runs.log").exists()
     runlog = (tmp_path / "logs" / "experiment_runs.log").read_text().splitlines()
     assert len(runlog) == 1 and "exp=e2e" in runlog[0] and "mode=cv" in runlog[0]
-    assert "hmm_hist " in runlog[0] and "@s" not in runlog[0]  # seeds averaged
+    assert "hmm_hist " in runlog[0] and "@s" not in runlog[0]
 
-    # --- val: reuses the tuned C, saves models that reproduce their predictions, is logged
     val = run_experiment(copy.deepcopy(EXP), cfg, "val")
     vpred = pd.read_parquet(val / "predictions.parquet")
     assert set(vpred.run_id) <= set(runs[runs.split == "val"].run_id)
@@ -113,17 +108,14 @@ def test_runner_end_to_end(tmp_path, monkeypatch):
     log = (tmp_path / "logs" / "val_runs.log").read_text()
     assert "exp=e2e" in log and "synthetic end-to-end check" in log
 
-    # --- guards
     with pytest.raises(SystemExit, match="final"):
         run_experiment(copy.deepcopy(EXP), cfg, "test")
     with pytest.raises(SystemExit, match="claim"):
         run_experiment({**copy.deepcopy(EXP), "claim": None}, cfg, "val")
 
-    # --- rescoring reproduces the metrics
     before = pd.read_csv(cv / "metrics.csv")
     paired_before = pd.read_csv(cv / "paired.csv")
     assert len(paired_before) and paired_before["b"].str.contains("@s").any()
     rescore(copy.deepcopy(EXP), cfg, "cv", n_boot=20)
     pd.testing.assert_frame_equal(before, pd.read_csv(cv / "metrics.csv"))
-    # multi-seed pairs must survive rescoring (they are stored as name@s<seed>)
     pd.testing.assert_frame_equal(paired_before, pd.read_csv(cv / "paired.csv"))
