@@ -198,6 +198,11 @@ Paired (3 seeds; "3/3" = CI excludes 0 in all seeds):
   0.77–0.79 at t=30; which one doesn't matter much. **Text embeddings of each step's
   command/output made things worse**, probably because the net learns to recognise the
   project instead of the behaviour.
+- **Subhrajit's causal 1-D CNN control** (`zoo_cnn`, CV, 3 seeds; `dev_docs/15`): CNN
+  .689 vs GRU .701 at t=10, and it loses to the GRU from t=10 on (recurrence matters). A
+  CNN that sees only the last 7 steps does worse still (.668): old history matters, the
+  same lesson as the HMM's history features. (Omkar's CNN on his branch is a different
+  implementation and scores ~.70.)
 - **The fold-0 preview overstated the GRU at t=30** (.827 vs .776 over all folds): a
   good "why single-fold numbers aren't claims" example.
 - CV only; the val confirmation is pre-declarable but not run.
@@ -231,7 +236,7 @@ for the LDS; C; tree settings). §9a/9b are matched-setting ablations; 9c is the
   - HMM vs n-grams: tie;
   - landmark trees − n-grams within issue at t=10: +0.035 [+0.008, +0.060].
 - A first val attempt crashed in a val-only code path before computing any metric. It is
-  logged in `logs/val_runs.log`; see `docs/EXPERIMENT_LOG.md` #19.
+  logged in `logs/val_runs.log`; see `docs/EXPERIMENT_LOG.md` #20.
 
 **Test** (`results/final_comparison/test`; run once, logged in `logs/test_access.log`):
 

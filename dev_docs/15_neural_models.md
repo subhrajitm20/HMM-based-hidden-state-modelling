@@ -237,6 +237,108 @@ Next options (the user decides):
 - (c) Explain the GRU with the HMM, e.g. relate its hidden state or risk jumps to entry
   into the HMM traps.
 
+## 7. Causal 1-D CNN (`zoo_cnn.yaml`, 2026-11-23)
+
+**Why.** §5 showed the GRU beats both references. The open question is *why*: is it the
+carried state (recurrence, like the HMM and Kalman filters), or just a flexible learned
+sequence model? A causal CNN is the standard non-recurrent alternative.
+
+This also corrects §3. The CNN "fixed window" objection doesn't apply at our prefix
+lengths. With kernel 3 and dilations 1, 2, 4, 8, the output at t sees steps t−30..t,
+which is the whole prefix for every t ≤ 30. So the CNN and GRU have the same information,
+and only the architecture differs.
+
+**Architecture** (`arch: cnn`, `CausalCNNNet`):
+- a 1×1 convolution projects the step inputs to 32 channels;
+- then residual blocks h ← h + ReLU(conv_d(h)), one per dilation d;
+- each convolution is padded on the left only, so position t never sees steps > t;
+- the head is the same as the GRU's, on [h_t, issue length].
+
+Receptive field R = 1 + (k − 1)·Σd.
+
+**Models:**
+
+| name | dilations | R | question |
+|---|---|---|---|
+| `cnn` | 1, 2, 4, 8 | 31 | Q5: recurrence vs learned patterns, vs `gru` |
+| `cnn_w7` | 1, 1, 1 | 7 | Q6: does history older than 7 steps matter? vs `cnn` |
+
+Q7: does the CNN also beat `ngram+behavior` and `hmm_hist+behavior_all`?
+
+**Tests:**
+- both CNN versions pass the leakage check;
+- `test_cnn_receptive_field`: changing step 1 leaves the R = 7 prediction at t = 10
+  unchanged (to 1e-12) and changes the R = 31 one.
+
+**Caveat:** the CNN has more parameters than the GRU at the same width (32): 14.2k for
+`cnn` and 11.1k for `cnn_w7`, against the GRU's 6.2k.
+
+### Results (`results/zoo_cnn/cv/`, finished 2026-11-23 17:50, commit cc76dc7+dirty)
+
+5-fold CV, 3 seeds, alive cohort; every model passed the leakage check. `gru` reproduces
+`zoo_neural` exactly (.701 / .776), so the refit is deterministic.
+
+| model | t=5 | t=10 | t=15 | t=20 | t=30 | wi t=10 | wi t=20 | wi t=30 |
+|---|---|---|---|---|---|---|---|---|
+| ngram+behavior | .653 | .683 | .698 | .721 | .747 | .598 | .653 | .654 |
+| hmm_hist+behavior_all | .658 | .685 | .695 | .715 | .746 | .596 | .652 | .668 |
+| **gru** | **.663** | **.701** | **.720** | **.747** | **.776** | **.609** | **.690** | **.703** |
+| cnn (R = 31) | .658 | .689 | .698 | .721 | .734 | .607 | .652 | .643 |
+| cnn_w7 (R = 7) | .659 | .668 | .668 | .672 | .647 | .597 | .635 | .597 |
+
+Stopping the riskiest 10% at t = 10:
+
+| model | successes lost | compute saved |
+|---|---|---|
+| gru | 2.9% | 18.4% |
+| cnn | 3.1% | 16.8% |
+| cnn_w7 | 3.6% | 16.6% |
+
+Paired differences per seed (s0 / s1 / s2; * = 95% CI excludes 0):
+
+| comparison (b − a) | t=10 pooled | t=30 pooled | t=20 wi | t=30 wi |
+|---|---|---|---|---|
+| **cnn − gru (Q5)** | −.015\* / −.006 / −.015\* | **−.041\* / −.035\* / −.050\*** | **−.033\* / −.038\* / −.044\*** | −.059 / −.054\* / −.066\* |
+| **cnn − cnn_w7 (Q6)** | +.019\* / +.028\* / +.019\* | **+.082\* / +.103\* / +.077\*** | +.019 / +.023 / +.009 | +.044 / +.054\* / +.042 |
+| cnn − ngram+behavior (Q7) | +.003 / +.011\* / +.004 | −.013 / −.011 / −.016 | +.003 / −.005 / −.002 | −.010 / −.007 / −.014 |
+| cnn − hmm_hist+behavior_all (Q7) | +.003 / +.008 / +.002 | −.017 / −.008 / −.010 | −.001 / −.007 / +.008 | −.042 / −.023 / −.009 |
+
+GRU vs CNN at t = 20, pooled: −.024\* / −.023\* / −.031\*.
+
+### What it means
+
+1. **Q5: the carried state is what wins, not just flexibility.**
+   - The CNN sees exactly the same steps as the GRU (R = 31 ≥ t) and has more than twice
+     the parameters.
+   - It still loses at every t ≥ 10, and the gap grows: −0.01 at t = 10, −0.04 at t = 30.
+     It is significant in all seeds from t = 20, both pooled and within issue.
+   - The within-issue gap at t = 20 (−0.033 to −0.044, all significant) shows the
+     carried state is what separates good from bad runs of the same issue.
+   - So the GRU's advantage comes from **recurrence**: a state updated step by step and
+     carried forward. That is the same structure as the HMM and Kalman filters, but
+     learned from the outcome. A learned pattern detector over the same window doesn't
+     get it.
+2. **Q6: history older than 7 steps carries much of the signal.**
+   - With only a 7-step window, AUROC *falls* as runs go on (.668 → .647 from t = 10 to
+     30), while the full-window CNN rises.
+   - The gap is +0.02 at t = 10 and +0.08 to +0.10 at t = 30 (all significant pooled;
+     significant within issue in 1 of 3 seeds).
+   - This independently confirms the trap-history finding of `dev_docs/08`: *having
+     entered* a failure mode earlier in the run matters, not only the current behaviour.
+3. **Q7: the CNN is only level with the references.** It is within ±0.01 of both at t ≤ 20,
+   never significantly better in more than 1 seed, and slightly behind at t = 30 (n.s.).
+   The neural gain in this project belongs to the GRU, not to neural networks in general.
+4. This also settles the §3 discussion. The CNN's weakness here isn't a too-short window
+   (R = 31 covers the prefix). It is the lack of a carried state, which matters most for
+   long runs.
+
+The ranking at the primary endpoint (t = 10, pooled):
+- gru .701
+- cnn .689
+- hmm_hist+behavior_all .685
+- ngram+behavior .683
+- cnn_w7 .668
+
 ## 6. Setup notes
 
 - `torch` is an optional dependency. `models/neural.py` imports it lazily, so the

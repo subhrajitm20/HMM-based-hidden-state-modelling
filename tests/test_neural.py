@@ -47,6 +47,8 @@ def _fit(spec, r, prefixes=(3, 5)):
 @pytest.mark.parametrize("spec", [
     {"name": "gru", "arch": "gru"},
     {"name": "mlp", "arch": "mlp"},
+    {"name": "cnn", "arch": "cnn"},
+    {"name": "cnn_w3", "arch": "cnn", "dilations": [1]},
     {"name": "gru+hmm+lds", "arch": "gru", "inputs": ["hmm", "lds"],
      "hmm": TINY_HMM, "lds": TINY_LDS},
 ])
@@ -103,7 +105,27 @@ def test_neural_save_load_and_seed_determinism(tmp_path, monkeypatch):
                        a.predict_proba(pv, 5))
 
 
+def test_cnn_receptive_field(tmp_path, monkeypatch):
+    """The cnn output at t sees exactly steps t-R+1..t: changing step 1 must not move a
+    window-7 prediction at t = 10, but must move the full-window (R = 31) one."""
+    monkeypatch.setattr(fl, "ROOT", tmp_path)
+    r = _runs(200)
+    short = _fit({"name": "cnn_w7", "arch": "cnn", "dilations": [1, 1, 1]}, r, (3, 10))
+    full = _fit({"name": "cnn", "arch": "cnn"}, r, (3, 10))
+    assert short.receptive_field == 7 and full.receptive_field == 31
+    assert short.get_config()["receptive_field"] == 7
+    alive = r[r.n_steps > 10].reset_index(drop=True)
+    changed = alive.copy()
+    changed["symbols"] = [[(s[0] + 2) % 12, *s[1:]] for s in changed["symbols"]]
+    for m, same in ((short, True), (full, False)):
+        a = m.predict_proba(prefix_view(alive, 10), 10)
+        b = m.predict_proba(prefix_view(changed, 10), 10)
+        assert np.allclose(a, b, atol=1e-12) == same, m.name
+
+
 def test_neural_rejects_bad_specs():
+    with pytest.raises(ValueError, match="apply to arch 'cnn' only"):
+        build_model({"name": "x", "type": "neural", "arch": "gru", "dilations": [1]})
     with pytest.raises(ValueError, match="arch"):
         build_model({"name": "x", "type": "neural", "arch": "transformer"})
     with pytest.raises(ValueError, match="unknown inputs"):

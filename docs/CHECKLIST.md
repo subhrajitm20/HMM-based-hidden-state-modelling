@@ -78,7 +78,7 @@ side. Done items are documented in `dev_docs/11`; legacy `05` and its helpers ar
 
 ## Phase 2: make the HMM baseline sound
 
-- [x] *(K = 8 by CV + stability: Omkar `k_selection`; equal-budget grid stopped for time; HSMM capacity control done, EXPERIMENT_LOG #17–18)* **8. Choose K properly, and tune every model family with the same budget.** The
+- [x] *(K = 8 by CV + stability: Omkar `k_selection`; equal-budget grid stopped for time; HSMM capacity control done, EXPERIMENT_LOG #18–19)* **8. Choose K properly, and tune every model family with the same budget.** The
       Phase 4 zoo (`dev_docs/14`) fixes K = 8 for all HMM-type models and uses default
       settings elsewhere: valid as **controlled ablations**, not as a ranking (the best K
       differs by family; the HSMM at K = 8 × 3 phases has 24 hidden states). Do:
@@ -128,7 +128,10 @@ explains. Non-deep-learning models first.
 - [~] **19.** GRU (black-box accuracy ceiling); neural HMM (hybrid). GRU, MLP control and
       GRU + HMM/Kalman inputs implemented (`models/neural.py`, `dev_docs/15`); `zoo_neural`
       CV done: GRU beats both references at t=10 (+0.014 to +0.019, all seeds); HMM/Kalman
-      inputs don't help it. Val confirmation not yet run. Neural HMM not started
+      inputs don't help it. Causal 1-D CNN control (`zoo_cnn`): loses to the GRU from t=10
+      on (recurrence matters); a 7-step window loses badly (old history matters).
+      Final pre-declared comparison done (`final_comparison`, REPORT_MATERIAL §9e):
+      narrowly not met on val, met on test. Neural HMM not started
 - [~] *(material in docs/REPORT_MATERIAL.md; report being written)* **19b.** Write-up of the comparison: one table (pooled, within-issue, trade-off,
       interpretability) plus figures
 
