@@ -1,4 +1,3 @@
-"""Download raw parquet shards and convert them to a compact per-run table."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -26,16 +25,10 @@ def download_shards(repo_id: str, out_dir: Path, shards: list[int] | None) -> li
 
 
 def shard_index(path: Path) -> int:
-    """`train-00003-of-00012.parquet` -> 3."""
     return int(Path(path).name.split("-")[1])
 
 
 def build_runs_table(raw_files: list[Path], min_steps: int = 2) -> pd.DataFrame:
-    """One row per agent run with step-level lists (symbols, actions, ...).
-
-    run_id = shard * 100_000 + row index within the raw shard, so it identifies the
-    same run across rebuilds, parser changes and shard selections (needed to join
-    saved predictions)."""
     rows = []
     for f in raw_files:
         pf = pq.ParquetFile(f)
@@ -69,7 +62,6 @@ def build_runs_table(raw_files: list[Path], min_steps: int = 2) -> pd.DataFrame:
 
 
 def stratified_subsample(df: pd.DataFrame, max_runs: int | None, seed: int) -> pd.DataFrame:
-    """Keep whole instances, preserving the success rate approximately."""
     if not max_runs or len(df) <= max_runs:
         return df
     rng = np.random.default_rng(seed)

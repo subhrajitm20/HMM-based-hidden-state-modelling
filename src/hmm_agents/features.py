@@ -1,10 +1,3 @@
-"""Prefix features for early failure prediction.
-
-Every feature for prefix length t uses ONLY steps 1..t of the run. HMM features
-come from the forward (filtering) recursion, never Viterbi/smoothing. Models assemble
-these groups themselves (models/feature_lr.py); z-scoring within acting model lives
-there too (WithinModelScaler).
-"""
 from __future__ import annotations
 
 import numpy as np
@@ -39,8 +32,6 @@ def behavior_features(row: pd.Series, t: int) -> dict[str, float]:
         "repeat_cmds": len(cmds) - len(set(cmds)),
         "n_viewed_files": len({f for f in row["viewed_files"][:t] if f}),
         "n_edited_files": len({f for f in row["edited_files"][:t] if f}),
-        # "passed" = a test suite passed OR the agent's script printed a success message
-        # (exp01 / dev_docs/02_parser_revamp.md, decision 3).
         "any_test_passed": float(any(row["test_passed"][:t]) or any(row["success_msg"][:t])),
         "first_edit_step": (edits[0] + 1) if edits else t + 1,
         "has_edited": float(bool(edits)),
@@ -49,9 +40,6 @@ def behavior_features(row: pd.Series, t: int) -> dict[str, float]:
     }
 
 
-# Behaviour features depend only on a run's first t steps, so they can be cached by
-# (run_id, t) (run_id is stable across rebuilds). Call clear_feature_cache() if
-# runs with reused run_ids but different content are loaded in one process (tests).
 _BEH_CACHE: dict[tuple[int, int], dict[str, float]] = {}
 
 
@@ -60,7 +48,6 @@ def clear_feature_cache() -> None:
 
 
 def behavior_table(runs: pd.DataFrame, t: int) -> pd.DataFrame:
-    """behavior_features (+ log_issue_len) for every row, cached by (run_id, t)."""
     out = []
     for r in runs.itertuples(index=False):
         key = (int(r.run_id), t)
@@ -78,8 +65,6 @@ def ngram_names() -> list[str]:
 
 
 def ngram_features(symbol_prefixes: list, t: int) -> np.ndarray:
-    """Plain sequence summary (the baseline the HMM must beat, checklist item 5):
-    unigram frequencies (12) and bigram frequencies (144) of the first t symbols."""
     from .parsing import SYMBOLS
     S = len(SYMBOLS)
     out = np.zeros((len(symbol_prefixes), S + S * S))
@@ -92,8 +77,6 @@ def ngram_features(symbol_prefixes: list, t: int) -> np.ndarray:
 
 
 def trigram_matrix(symbol_prefixes: list, t: int):
-    """Sparse (n_runs x S^3) trigram frequencies of the first t symbols. Most of the
-    1,728 possible trigrams never occur, so callers keep only frequent columns."""
     from scipy import sparse
 
     from .parsing import SYMBOLS
@@ -104,7 +87,9 @@ def trigram_matrix(symbol_prefixes: list, t: int):
         if len(s) < 3:
             continue
         ids, cnt = np.unique(s[:-2] * S * S + s[1:-1] * S + s[2:], return_counts=True)
-        rows += [r] * len(ids); cols += list(ids); vals += list(cnt / (len(s) - 2))
+        rows += [r] * len(ids)
+        cols += list(ids)
+        vals += list(cnt / (len(s) - 2))
     return sparse.csr_matrix((vals, (rows, cols)), shape=(len(symbol_prefixes), S ** 3))
 
 
@@ -118,8 +103,7 @@ def hmm_feature_names(K: int) -> list[str]:
     return [f"p_state_{k}" for k in range(K)] + ["prefix_loglik_per_step"]
 
 
-ENTER_RUN = 3  # "entered state k" = k was the most likely filtered state 3 steps in a row
-               # (same rule as the Viterbi trap analysis in dev_docs/05, but causal)
+ENTER_RUN = 3
 
 
 def _longest_run(mask: np.ndarray) -> int:
@@ -131,13 +115,6 @@ def _longest_run(mask: np.ndarray) -> int:
 
 
 def history_from_filtered(filt: np.ndarray) -> np.ndarray:
-    """Trap-history summary of ONE prefix's filtered posteriors (t x K), all causal:
-    occ_k     mean P(z_s = k | x_1..s) over s <= t  (share of time spent in k)
-    max_k     max  P(z_s = k | x_1..s) over s <= t  (was k ever likely?)
-    entered_k 1 if k was the argmax for >= ENTER_RUN consecutive steps
-    cur_dwell consecutive steps (up to t) the current argmax state has held
-    switch_rate number of argmax changes / t
-    """
     t, K = filt.shape
     am = filt.argmax(1)
     dwell = 1

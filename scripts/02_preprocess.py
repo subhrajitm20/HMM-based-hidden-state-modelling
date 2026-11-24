@@ -1,7 +1,3 @@
-"""Step 2: parse trajectories into discrete step sequences and look up frozen splits.
-
-Output: data/processed/runs.parquet (one row per run, step-level list columns)
-"""
 import argparse
 
 from hmm_agents.config import ROOT, load_config

@@ -1,11 +1,3 @@
-"""Dump N random runs side-by-side (raw command, observation snippet, parsed symbol)
-into a Markdown file for the manual parser check described in the proposal.
-
-Each team member reviews a few runs and marks wrong rows in the `ok?` column.
-Every mistake found -> fix parsing.py and add a case to tests/test_parsing.py.
-
-    python scripts/validate_parser.py --n 20 --out docs/parser_validation.md
-"""
 import argparse
 from pathlib import Path
 

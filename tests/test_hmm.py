@@ -1,4 +1,3 @@
-"""Correctness tests for the from-scratch HMM (brute force + hmmlearn reference)."""
 import itertools
 
 import numpy as np
@@ -93,7 +92,7 @@ def test_em_increases_likelihood_and_recovers_structure():
     m = CategoricalHMM(n_states=2, n_symbols=3, n_iter=200, n_init=2, tol=1e-6).fit(data)
     h = np.array(m.history_)
     assert (np.diff(h) > -1e-6).all(), "EM log-likelihood must be non-decreasing"
-    order = np.argsort(m.emissionprob_[:, 0])[::-1]  # align label permutation
+    order = np.argsort(m.emissionprob_[:, 0])[::-1]
     assert np.allclose(m.emissionprob_[order], true.emissionprob_, atol=0.06)
     assert np.allclose(m.transmat_[np.ix_(order, order)], true.transmat_, atol=0.06)
 
@@ -112,7 +111,7 @@ def test_restart_lls_recorded_and_saved(tmp_path):
     m = CategoricalHMM(n_states=3, n_symbols=4, n_iter=20, n_init=4, random_state=0).fit(seqs)
     assert len(m.restart_ll_) == len(m.restart_iters_) == 4
     total = sum(map(len, seqs))
-    assert max(m.restart_ll_) == pytest.approx(m.score(seqs) / total)  # best restart kept
+    assert max(m.restart_ll_) == pytest.approx(m.score(seqs) / total)
     m.save(tmp_path / "m.npz")
     assert CategoricalHMM.load(tmp_path / "m.npz").restart_ll_ == pytest.approx(m.restart_ll_)
 
@@ -125,10 +124,8 @@ def test_history_features_are_causal_and_correct():
     m = CategoricalHMM(n_states=3, n_symbols=4, n_iter=10, n_init=1).fit(seqs)
     full = m.filter(seqs)
     pref = m.filter([s[:10] for s in seqs])
-    # features at t from the full sequence == features from the prefix alone (causal)
     assert np.allclose(hmm_history_features(full, 10), hmm_history_features(pref, 10))
     assert hmm_history_features(full, 10).shape == (30, len(hmm_history_names(3)))
-    # hand example: argmax path 0,0,1,1,1,2 -> entered {1}, dwell 1, 2 switches
     f = np.eye(3)[[0, 0, 1, 1, 1, 2]] * 0.8 + 0.2 / 3
     h = history_from_filtered(f)
     occ, mx, ent, dwell, sw = h[:3], h[3:6], h[6:9], h[9], h[10]
@@ -137,8 +134,6 @@ def test_history_features_are_causal_and_correct():
 
 
 def test_phase_hmm_init_from_plain_hmm_matches_its_likelihood():
-    """params_from_hmm with 1 phase reproduces the base HMM exactly; with more phases the
-    starting point is a valid phase model and EM from it increases the likelihood."""
     from hmm_agents.hmm import PhaseHMM
     r = np.random.default_rng(2)
     seqs = [r.integers(0, 6, r.integers(3, 25)) for _ in range(150)]

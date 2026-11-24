@@ -1,4 +1,3 @@
-"""Model contract, prefix view, folds and the leakage check."""
 import numpy as np
 import pandas as pd
 import pytest
@@ -58,11 +57,10 @@ def test_feature_lr_with_hmm(tmp_path, monkeypatch):
     from hmm_agents.features import BEHAVIOR_FEATURES
     assert len(m.columns()) == (3 + 1) + (3 * 3 + 2) + len(BEHAVIOR_FEATURES) + 1
     check_prefix_invariance(m, r, 5)
-    assert list((tmp_path / "models" / "cache").glob("hmm_*.npz"))  # cached for reuse
+    assert list((tmp_path / "models" / "cache").glob("hmm_*.npz"))
 
 
 def test_feature_lr_hmm_data_all(tmp_path, monkeypatch):
-    """hmm_data='all': HMM and LR both use every train run (checklist 7c)."""
     clear_feature_cache()
     import hmm_agents.models.feature_lr as fl
     monkeypatch.setattr(fl, "ROOT", tmp_path)
@@ -78,8 +76,8 @@ def test_feature_lr_hmm_data_all(tmp_path, monkeypatch):
     fl.FeatureLR("s", ["hmm_hist", "behavior"], hmm=hmm).fit(r, y, [5])
     full = fl.FeatureLR("a", ["hmm_hist", "behavior"], hmm=hmm, hmm_data="all").fit(r, y, [5])
     alive = r.n_steps > 5
-    assert seen == [(r.split == "hmm_train").sum(), len(r)]           # HMM data
-    assert lr_rows == [(alive & (r.split == "clf_train")).sum(), alive.sum()]  # LR data
+    assert seen == [(r.split == "hmm_train").sum(), len(r)]
+    assert lr_rows == [(alive & (r.split == "clf_train")).sum(), alive.sum()]
     assert full.get_config()["hmm_data"] == "all"
     check_prefix_invariance(full, r, 5)
     with pytest.raises(ValueError):
@@ -87,7 +85,6 @@ def test_feature_lr_hmm_data_all(tmp_path, monkeypatch):
 
 
 class _Cheater(FailurePredictor):
-    """Batch-dependent: standardises within the batch (like batch-norm left in train mode)."""
     name = "cheater"
 
     def fit(self, runs, y_fail, prefixes):
@@ -115,10 +112,10 @@ def test_folds_grouped_balanced_deterministic():
 
 def test_ngram_features():
     from hmm_agents.features import ngram_features, ngram_names
-    f = ngram_features([[0, 1, 1, 3]], 3)[0]  # prefix 0,1,1
+    f = ngram_features([[0, 1, 1, 3]], 3)[0]
     assert len(f) == len(ngram_names()) == 12 + 144
     assert f[0] == pytest.approx(1 / 3) and f[1] == pytest.approx(2 / 3)
-    assert f[12 + 0 * 12 + 1] == 0.5 and f[12 + 1 * 12 + 1] == 0.5  # bigrams 0>1, 1>1
+    assert f[12 + 0 * 12 + 1] == 0.5 and f[12 + 1 * 12 + 1] == 0.5
     clear_feature_cache()
     r = _runs()
     m = build_model({"name": "ng", "type": "feature_lr", "groups": ["ngram", "context"]})
@@ -128,7 +125,7 @@ def test_ngram_features():
 
 def test_trigram_features_and_selection():
     from hmm_agents.features import trigram_matrix, trigram_name
-    m = trigram_matrix([[0, 1, 2, 0, 1], [3, 3]], 4)  # prefix 0,1,2,0 -> trigrams 012, 120
+    m = trigram_matrix([[0, 1, 2, 0, 1], [3, 3]], 4)
     assert m.shape == (2, 12 ** 3) and m[1].nnz == 0
     assert m[0, 0 * 144 + 1 * 12 + 2] == 0.5 and m[0, 1 * 144 + 2 * 12 + 0] == 0.5
     assert trigram_name(1 * 144 + 2 * 12 + 0).startswith("tri_")
@@ -142,7 +139,6 @@ def test_trigram_features_and_selection():
     assert len(mod.coefficients()) == sum(len(mod.columns(t)) for t in (5, 10))
 
 
-# ---- readiness additions (dev_docs/11) ---------------------------------------------
 
 def test_group_holdout_is_by_issue():
     from hmm_agents.models import group_holdout
@@ -150,7 +146,7 @@ def test_group_holdout_is_by_issue():
     fit, hold = group_holdout(r, 0.2, seed=0)
     assert (fit ^ hold).all() and 0.1 < hold.mean() < 0.3
     assert not set(r.instance_id[fit]) & set(r.instance_id[hold])
-    assert (group_holdout(r, 0.2, seed=0)[1] == hold).all()  # deterministic
+    assert (group_holdout(r, 0.2, seed=0)[1] == hold).all()
 
 
 def test_model_save_load_roundtrip(tmp_path):
@@ -191,7 +187,7 @@ def test_step_encoder():
     assert x[:, col["repeat_cmd"]].tolist() == [0, 0, 1, 1]
     assert x[:, col["new_view"]].tolist() == [1, 0, 0, 1]
     assert x[:, col["new_edit"]].tolist() == [0, 1, 0, 0]
-    assert np.allclose(encode_run(row, 2), x[:2])  # causal: prefix encoding = first rows
+    assert np.allclose(encode_run(row, 2), x[:2])
     r = _runs(10)
     seqs = encode_prefixes(prefix_view(r, 4))
     assert all(np.allclose(s, encode_run(row_, 4)) for s, row_ in zip(seqs, r.to_dict("records")))
@@ -199,7 +195,6 @@ def test_step_encoder():
     assert X.shape == (2, 4, 19) and mask.sum() == 6 and not X[1, 2:].any()
 
 
-# ---------------------------------------------------------------- model zoo (Phase 4)
 
 def test_hgb_and_landmark_variants_fit_and_are_causal():
     clear_feature_cache()
@@ -222,12 +217,10 @@ def test_hgb_and_landmark_variants_fit_and_are_causal():
 def test_markov_context_counts_and_llr():
     from hmm_agents.models.generative import M, MarkovScorer, context_counts
     C = context_counts([[0, 1, 1], [2]], order=1)
-    # run 0: (START->0), (0->1), (1->1); run 1: (START->2)
     assert C[0, M * M + 0] == 1 and C[0, 0 * M + 1] == 1 and C[0, 1 * M + 1] == 1
     assert C[1, M * M + 2] == 1 and C.sum() == 4
     C2 = context_counts([[0, 1, 1]], order=2)
     assert C2.sum() == 3 and C2.shape[1] == (M + 1) ** 2 * M
-    # a chain that separates the classes perfectly gets a positive LLR for failures
     runs = pd.DataFrame({"symbols": [[0, 1] * 5] * 20 + [[2, 3] * 5] * 20, "n_steps": 10})
     y = np.array([True] * 20 + [False] * 20)
     sc = MarkovScorer(order=1).fit(runs, y, [4])
@@ -269,10 +262,8 @@ def test_rich_alphabet_and_phase_hmm(tmp_path, monkeypatch):
     row = {"symbols": [0, 0, 5], "no_match": [0, 0, 0], "success_msg": [0, 0, 1],
            "test_passed": [0, 0, 0], "commands": ["a", "a", "b"],
            "viewed_files": ["f", "f", ""], "edited_files": ["", "", ""]}
-    # step 1: new file; step 2: repeated command, file seen; step 3: success message
     assert list(rich_symbols(row)) == [0 * 8 + 2, 0 * 8 + 4, 5 * 8 + 1]
     assert list(rich_symbols(row, 2)) == list(rich_symbols(row))[:2] and N_RICH == 96
-    # PhaseHMM with 1 phase = the plain HMM; masks and tied emissions survive EM
     rng = np.random.default_rng(1)
     seqs = [rng.integers(0, 12, rng.integers(3, 30)) for _ in range(200)]
     a = CategoricalHMM(3, 12, n_iter=10, n_init=1, random_state=0).fit(seqs)
@@ -280,12 +271,11 @@ def test_rich_alphabet_and_phase_hmm(tmp_path, monkeypatch):
     assert np.allclose(a.transmat_, b.transmat_, atol=1e-8)
     h = PhaseHMM(3, 3, 12, n_iter=10, n_init=1, random_state=0).fit(seqs)
     assert (h.transmat_[~h.trans_mask_] == 0).all() and (h.startprob_[~h.start_mask_] == 0).all()
-    assert np.allclose(h.emissionprob_[0], h.emissionprob_[2])            # phases share emissions
+    assert np.allclose(h.emissionprob_[0], h.emissionprob_[2])
     assert np.allclose(h.dwell_pmf(400).sum(1), 1, atol=1e-3)
     assert h.filter_macro(seqs[:2])[0].shape == (len(seqs[0]), 3)
     h.save(tmp_path / "p.npz")
     assert np.allclose(PhaseHMM.load(tmp_path / "p.npz").transmat_, h.transmat_)
-    # both variants run end to end inside FeatureLR
     monkeypatch.setattr(fl, "ROOT", tmp_path)
     r = _runs(150)
     for hs in [{"alphabet": "rich"}, {"n_phases": 2}]:
@@ -314,12 +304,10 @@ def test_lds_group(tmp_path, monkeypatch):
 
 
 def test_cv_checkpoints_resume(tmp_path, monkeypatch):
-    """Finished (model, seed) CV predictions are reused after an interruption, and only
-    when nothing that affects them changed."""
     import hmm_agents.runner as rn
     clear_feature_cache()
     r = _runs(120)
-    folds = pd.Series(np.arange(len(r)) // 5 % 3)  # grouped by issue (5 runs per issue)
+    folds = pd.Series(np.arange(len(r)) // 5 % 3)
     calls = []
     real = rn._cv_predictions
     monkeypatch.setattr(rn, "_cv_predictions", lambda *a, **k: calls.append(a[4]) or real(*a, **k))
@@ -329,13 +317,11 @@ def test_cv_checkpoints_resume(tmp_path, monkeypatch):
     assert len(calls) == 1 and c1 == c2
     pd.testing.assert_frame_equal(pd.concat(p1, ignore_index=True), p2[0])
     rn._cv_predictions_ckpt({**spec, "C": 0.5}, r, folds, [3], 0, "beh", tmp_path, "data1")
-    rn._cv_predictions_ckpt(spec, r, folds, [3], 0, "beh", tmp_path, "data2")  # new data/code
+    rn._cv_predictions_ckpt(spec, r, folds, [3], 0, "beh", tmp_path, "data2")
     assert len(calls) == 3
 
 
 def test_val_mode_paths_for_every_final_model_type(tmp_path):
-    """The val/test branch of the runner also calls coefficients(), save() and load(),
-    which CV never does (a landmark-trees model once crashed there)."""
     clear_feature_cache()
     r = _runs()
     y = ~r.target.to_numpy()

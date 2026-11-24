@@ -1,4 +1,3 @@
-"""Parser tests. Add a case here every time manual validation finds a mistake."""
 import pandas as pd
 import pytest
 
@@ -72,24 +71,23 @@ def test_splits_keep_instances_together():
     assert set(df.split) == {"hmm_train", "clf_train", "val", "test"}
 
 
-# ---- cases found by the dataset-wide parser audit (2026-11-18) -------------------
 @pytest.mark.parametrize("cmd,repo,action", [
-    ("cd /repo && python reproduce.py", None, "test"),        # chained: most active segment
+    ("cd /repo && python reproduce.py", None, "test"),
     ("cd.. && pytest tests/", None, "test"),
     ("mkdir out && touch out/a.py", None, "edit"),
     ("grep -rn foo src | head -20", None, "inspect"),
-    ('search_dir "a|b" src', None, "inspect"),                 # quoted | is not a pipe
+    ('search_dir "a|b" src', None, "inspect"),
     ("chmod +x run.sh && ./run.sh", None, "test"),
-    ("cat setup.py 2>/dev/null", None, "inspect"),              # not a write redirect
+    ("cat setup.py 2>/dev/null", None, "inspect"),
     ("python x.py 2>&1", None, "test"),
     ("echo 'x = 1' >> a.py", None, "edit"),
     ("sed -n '10,20p' a.py", None, "inspect"),
     ("sed -i 's/a/b/' a.py", None, "edit"),
-    ("dvc add foo", "dvc", "test"),                             # the repo's own CLI
+    ("dvc add foo", "dvc", "test"),
     ("beet import x", "beets", "test"),
     ("pierone login", "pierone-cli", "test"),
     ("dvc add foo", None, "other"),
-    ("search_engine 'foo'", "dvc", "other"),                    # hallucinated tool
+    ("search_engine 'foo'", "dvc", "other"),
 ])
 def test_classify_action_audit_cases(cmd, repo, action):
     assert classify_action(cmd, repo) == action
@@ -135,7 +133,6 @@ def test_interface_error_message_on_inspect():
     assert not is_error("inspect", "[File: /a.py (3 lines total)]\n1:Error: not at line start in listing")
 
 
-# ---- idle action, path basenames, decision flags (2026-11-18) ---------------------
 @pytest.mark.parametrize("cmd,action", [
     ('echo "Waiting for further instructions"', "idle"),
     ("echo Session ended.", "idle"),
@@ -143,11 +140,11 @@ def test_interface_error_message_on_inspect():
     ("wait for the administrator", "idle"),
     ("end_of_session", "idle"),
     ("exit", "idle"),
-    ("echo $PATH", "inspect"),                       # reads the environment
-    ('echo "$(</repo/foo.py)"', "inspect"),          # reads a file
-    ('echo "notes" > findings.txt', "edit"),         # writes a file
-    ('echo "class X" | search_file "X" a.py', "inspect"),   # idle never wins a chain
-    ("/opt/conda/envs/x/bin/python reproduce.py", "test"),  # tool called by full path
+    ("echo $PATH", "inspect"),
+    ('echo "$(</repo/foo.py)"', "inspect"),
+    ('echo "notes" > findings.txt', "edit"),
+    ('echo "class X" | search_file "X" a.py', "inspect"),
+    ("/opt/conda/envs/x/bin/python reproduce.py", "test"),
     ("/usr/bin/ls -l", "inspect"),
 ])
 def test_classify_action_idle_and_paths(cmd, action):
@@ -167,7 +164,7 @@ def test_step_flags_no_match_and_success_msg():
     steps, _ = parse_trajectory(traj, "o__r-1")
     assert steps[0].error and steps[0].no_match
     assert not steps[1].error and steps[1].success_msg and not steps[1].test_passed
-    assert not steps[2].success_msg      # SWE-agent's "no output" notice is not a claim of success
+    assert not steps[2].success_msg
 
 
 def test_pip_resolver_notice_is_not_an_error():

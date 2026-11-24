@@ -1,13 +1,3 @@
-"""Model-comparison table across experiment result directories (checklist 19b).
-
-    .venv/bin/python scripts/summarize.py results/zoo_classifiers/cv results/zoo_hmm_family/cv \
-        [--t 5 10 20 30] [--out results/summary_cv.md]
-
-For every method (seed variants "name@sK" are averaged; the seed range is shown), one row:
-pooled AUROC and within-issue AUROC (dev_docs/13) at each t, plus the stopping trade-off
-at t = 10 (stop the riskiest 10%: successes lost, compute saved). A method that appears
-in several directories is shown once (first directory wins). Reads saved CSVs only.
-"""
 from __future__ import annotations
 
 import argparse

@@ -1,18 +1,3 @@
-"""Linear dynamical system (Kalman filter / RTS smoother / EM) from scratch (checklist 18b).
-
-    z_1 ~ N(mu0, V0),   z_t = A z_{t-1} + w_t,  w ~ N(0, Q)          (latent, d-dim)
-    y_t = C z_t + b + v_t,  v ~ N(0, R),  R diagonal                  (observed, D-dim)
-
-Observations are the shared 19-D step encoding (encoding.py). Most of it is 0/1, so the
-Gaussian observation model is an approximation (dev_docs/11 §4): the model is compared by
-AUROC, never by likelihood against the HMM.
-
-Speed-up used throughout: with no missing values, the covariance recursions do not depend
-on the data. So the filtered / predicted covariances and gains are computed ONCE per time
-step and shared by all sequences; only the means are per sequence. The smoothed covariance
-depends on the sequence length L, so it is computed once per distinct length.
-Prediction uses filtering only (hard rule 2); the smoother is used inside EM.
-"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -37,7 +22,7 @@ class GaussianLDS:
     d: int = 4
     n_iter: int = 30
     tol: float = 1e-4
-    r_floor: float = 1e-3        # observation-noise floor (binary inputs can have ~0 variance)
+    r_floor: float = 1e-3
     random_state: int | None = 0
 
     mu0: np.ndarray | None = field(default=None, init=False)
@@ -46,26 +31,23 @@ class GaussianLDS:
     Q: np.ndarray | None = field(default=None, init=False)
     C: np.ndarray | None = field(default=None, init=False)
     b: np.ndarray | None = field(default=None, init=False)
-    R: np.ndarray | None = field(default=None, init=False)   # diagonal, stored as a vector
+    R: np.ndarray | None = field(default=None, init=False)
     history_: list[float] = field(default_factory=list, init=False)
 
-    # ------------------------------------------------------------------ init
     def _init(self, X: np.ndarray, L: np.ndarray, rng) -> None:
         D, d = X.shape[2], self.d
         mask = np.arange(X.shape[1])[None] < L[:, None]
         Y = X[mask]
         self.b = Y.mean(0)
         U, s, Vt = np.linalg.svd(Y - self.b, full_matrices=False)
-        rot = np.linalg.qr(rng.normal(size=(d, d)))[0]          # seed-dependent rotation
+        rot = np.linalg.qr(rng.normal(size=(d, d)))[0]
         self.C = (Vt[:d].T * (s[:d] / np.sqrt(len(Y)))) @ rot
         self.R = np.maximum(Y.var(0) - (self.C ** 2).sum(1), self.r_floor)
         self.A, self.Q = 0.9 * np.eye(d), 0.1 * np.eye(d)
         self.mu0, self.V0 = np.zeros(d), np.eye(d)
         assert self.C.shape == (D, d)
 
-    # ------------------------------------------------------------ recursions
     def _cov_pass(self, T: int):
-        """Data-independent filter quantities for t = 0..T-1."""
         d = self.d
         Pp, Pf, K, Si, logdet = (np.empty((T, d, d)), np.empty((T, d, d)),
                                  np.empty((T, d, self.C.shape[0])),
@@ -100,7 +82,6 @@ class GaussianLDS:
             m = mf[:, t]
         return mp, mf, ll
 
-    # ------------------------------------------------------------------- EM
     def fit(self, seqs: list[np.ndarray]) -> "GaussianLDS":
         X, L = _pad(seqs)
         N, T, D = X.shape
@@ -116,18 +97,16 @@ class GaussianLDS:
             Pp, Pf = cov[0], cov[1]
             mp, mf, ll = self._filter_means(X, L, cov)
             self.history_.append(float(ll.sum() / n_obs))
-            # RTS smoother: gains J_t are shared; means vectorised over sequences
             J = np.stack([Pf[t] @ self.A.T @ np.linalg.inv(Pp[t + 1]) for t in range(T - 1)]) \
                 if T > 1 else np.zeros((0, d, d))
             ms = mf.copy()
             for t in range(T - 2, -1, -1):
                 upd = mf[:, t] + (ms[:, t + 1] - mp[:, t + 1]) @ J[t].T
                 ms[:, t] = np.where((t < L - 1)[:, None], upd, mf[:, t])
-            # smoothed covariances, summed over sequences (one backward pass per length)
-            sum_P = np.zeros((d, d))      # sum over all (sequence, t) of P_s[t]
-            sum_first = np.zeros((d, d))  # ... of P_s[0]
-            sum_last = np.zeros((d, d))   # ... of P_s[L-1] (= filtered at the last step)
-            sum_lag = np.zeros((d, d))    # ... of Cov(z_t, z_{t-1} | all) = P_s[t] J_{t-1}'
+            sum_P = np.zeros((d, d))
+            sum_first = np.zeros((d, d))
+            sum_last = np.zeros((d, d))
+            sum_lag = np.zeros((d, d))
             for Ln, c in zip(lengths, counts):
                 Ps = Pf[Ln - 1]
                 sum_last += c * Ps
@@ -137,16 +116,15 @@ class GaussianLDS:
                     Ps = Pf[t] + J[t] @ (Ps - Pp[t + 1]) @ J[t].T
                     sum_P += c * Ps
                 sum_first += c * Ps
-            m_all, Y = ms[mask], X[mask]                             # (n_obs, d), (n_obs, D)
+            m_all, Y = ms[mask], X[mask]
             Ezz = sum_P + m_all.T @ m_all
             Sz, Sy, Syz = m_all.sum(0), Y.sum(0), Y.T @ m_all
-            pm = mask[:, 1:]                                         # pairs (t-1, t), t < L
+            pm = mask[:, 1:]
             prev, nxt = ms[:, :-1][pm], ms[:, 1:][pm]
             n_tr = pm.sum()
             Sprev = (sum_P - sum_last) + prev.T @ prev
             Snext = (sum_P - sum_first) + nxt.T @ nxt
             Slag = sum_lag + nxt.T @ prev
-            # M-step
             m0 = ms[:, 0]
             self.mu0 = m0.mean(0)
             dev = m0 - self.mu0
@@ -165,9 +143,7 @@ class GaussianLDS:
                 break
         return self
 
-    # ------------------------------------------------------------ inference
     def filter(self, seqs: list[np.ndarray]) -> tuple[list[np.ndarray], np.ndarray]:
-        """Filtered means E[z_t | y_1..t] per sequence, and log p(y_1..T) per sequence."""
         X, L = _pad(seqs)
         _, mf, ll = self._filter_means(X, L, self._cov_pass(X.shape[1]))
         return [mf[i, : L[i]] for i in range(len(seqs))], ll

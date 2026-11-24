@@ -1,23 +1,3 @@
-"""Supervised generative scorers used as FeatureLR feature groups (checklist 15b, 16).
-
-Each scorer learns one sequence model per class (fail / success) and outputs the
-log-likelihood ratio  log p(x_1..t | fail) - log p(x_1..t | success)  of a prefix. The
-feature LR turns it into a calibrated probability (and can combine it with behaviour
-features).
-
-The scores use LABELS, so features of the LR's own training runs must be out-of-fold:
-FeatureLR cross-fits them by issue (`crossfit_folds`). Without that the LR would see
-in-sample likelihood ratios, which are more extreme than held-out ones, and overweight
-them.
-
-    markov   class-conditional Markov chain of a given order on the 12 symbols, fitted
-             per prefix length t on the training prefixes (Dirichlet-smoothed)
-    cchmm    class-conditional HMM: ONE set of hidden states with SHARED emissions, and
-             class-specific start / transition probabilities. Initialised from the
-             unsupervised HMM of the same training runs, so its states are the familiar
-             traps; the class-specific transitions say how failing and successful runs
-             move between the same states (docs/PROGRESS.md Q3)
-"""
 from __future__ import annotations
 
 import numpy as np
@@ -30,13 +10,8 @@ from ..parsing import SYMBOLS
 M = len(SYMBOLS)
 
 
-# ---------------------------------------------------------------------------
-# Class-conditional Markov chains
-# ---------------------------------------------------------------------------
 
 def context_counts(seqs: list, order: int) -> sparse.csr_matrix:
-    """(N, (M+1)^order * M) counts of (context, next symbol); the context is the previous
-    `order` symbols, padded with a START token (id M) at the beginning of the run."""
     n_ctx = (M + 1) ** order
     rows, cols = [], []
     for n, s in enumerate(seqs):
@@ -45,7 +20,7 @@ def context_counts(seqs: list, order: int) -> sparse.csr_matrix:
             continue
         padded = np.concatenate([np.full(order, M, np.int64), s])
         ctx = np.zeros(len(s), np.int64)
-        for k in range(order):  # context id in base M+1, oldest symbol most significant
+        for k in range(order):
             ctx = ctx * (M + 1) + padded[k: k + len(s)]
         rows.append(np.full(len(s), n))
         cols.append(ctx * M + s)
@@ -86,9 +61,6 @@ class MarkovScorer:
         return {"type": "markov", "order": self.order, "alpha": self.alpha}
 
 
-# ---------------------------------------------------------------------------
-# Class-conditional HMM with shared emissions
-# ---------------------------------------------------------------------------
 
 class ClassHMMScorer:
     groups = ("cchmm",)
@@ -110,7 +82,7 @@ class ClassHMMScorer:
             raise ValueError("cchmm needs the unsupervised HMM as initialisation")
         rng = np.random.default_rng(seed)
         data = []
-        for c, is_fail in enumerate([True, False]):  # c = 0: fail, 1: success
+        for c, is_fail in enumerate([True, False]):
             idx = np.flatnonzero(y_fail == is_fail)
             if self.max_runs_per_class and len(idx) > self.max_runs_per_class:
                 idx = rng.choice(idx, self.max_runs_per_class, replace=False)
@@ -129,7 +101,10 @@ class ClassHMMScorer:
                 s_acc, t_acc = np.zeros(K), np.zeros((K, K))
                 for sl in _batches(len(X), h.batch_size):
                     s, t_, e, l = h._e_step(X[sl], mask[sl])
-                    s_acc += s; t_acc += t_; e_tot += e; ll += l
+                    s_acc += s
+                    t_acc += t_
+                    e_tot += e
+                    ll += l
                 new_pi.append((s_acc + self.pc) / (s_acc + self.pc).sum())
                 new_A.append((t_acc + self.pc) / (t_acc + self.pc).sum(1, keepdims=True))
             self.pi_, self.A_ = new_pi, new_A
@@ -147,7 +122,6 @@ class ClassHMMScorer:
         return pd.DataFrame({"cchmm_llr": llr, "cchmm_llr_per_step": llr / L})
 
     def transition_contrast(self) -> np.ndarray:
-        """log A_fail / A_success (K x K): > 0 where failing runs make a move more often."""
         return np.log(self.A_[0] / self.A_[1])
 
     def get_config(self) -> dict:

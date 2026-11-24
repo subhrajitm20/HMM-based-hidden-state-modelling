@@ -1,18 +1,3 @@
-"""exp02b: are the exp02 explanations stable across seeds? (checklist 12, course scope)
-
-State numbers differ between fits, so states of every seed are matched to seed 0 by their
-emission distributions (Hungarian assignment on Hellinger distance between the rows of
-the plain HMM's full emission matrix, loaded from the cache that exp02 filled). For each matched state we then compare, across seeds:
-  - the emission match quality (Hellinger distance to the seed-0 state; 0 = identical)
-  - the class-conditional HMM's self-loop probability in failing vs successful runs
-  - the strongest "escape" move: the largest fail/success ratio < 1 out of the state
-  - the explicit-duration HMM's hazard of leaving after 1, 5 and 10 steps
-
-Reads results/experiments/exp02/seed*/; writes results/experiments/exp02/stability.csv
-and stability.txt.
-
-    .venv/bin/python scripts/experiments/exp02b_stability.py
-"""
 from __future__ import annotations
 
 import numpy as np
@@ -27,7 +12,6 @@ D = ROOT / "results" / "experiments" / "exp02"
 
 
 def emissions(train: pd.DataFrame, seed: int) -> np.ndarray:
-    """Full emission matrix of exp02's plain K=8 HMM for this seed (must be cached)."""
     path = hmm_cache_path(train, {"K": 8}, seed)
     if not path.exists():
         raise SystemExit(f"run exp02 --seed {seed} first ({path.name} not cached)")
@@ -51,7 +35,7 @@ def main() -> None:
         dw = pd.read_csv(D / f"seed{s}" / "dwell.csv")
         H = hellinger(ref_B, emissions(train, s))
         ref_idx, idx = linear_sum_assignment(H)
-        back = dict(zip(idx, ref_idx))  # this seed's state -> seed-0 state
+        back = dict(zip(idx, ref_idx))
         for r, k in zip(ref_idx, idx):
             out = tc[tc["from"] == k]
             self_ = out[out["to"] == k].iloc[0]

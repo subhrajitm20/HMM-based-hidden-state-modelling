@@ -1,23 +1,3 @@
-"""exp02: what the new latent-state models say (checklist 16, 18; dev_docs/14).
-
-Fits, on ALL train runs (hmm_train + clf_train; never val/test), seed 0:
-  1. the plain K=8 HMM (cached),
-  2. the class-conditional HMM (shared emissions, class-specific transitions), started at (1),
-  3. the explicit-duration HMM (3 Coxian phases per state), started at (1).
-and writes to results/experiments/exp02/:
-  states.csv              each state's top emitted symbols (to name it)
-  transition_contrast.csv log A_fail / A_success for each state pair, with the
-                          probability under each class
-  dwell.csv               per state: plain-HMM (geometric) vs HSMM dwell distribution:
-                          mean, P(d=1), P(d>=5), P(d>=10), and the HSMM's hazard of
-                          leaving after 1, 3, 5, 10 steps
-  summary.txt             human-readable version of the above
-
-    .venv/bin/python scripts/experiments/exp02_model_explanations.py [--seed 0]
-
-Outputs go to results/experiments/exp02/seed<S>/ (one folder per seed; checklist 12:
-are the findings stable across seeds? see exp02b_stability.py).
-"""
 from __future__ import annotations
 
 import argparse
@@ -77,7 +57,7 @@ def main() -> None:
     for k in range(K):
         g = geometric_dwell(base.transmat_[k, k], max_d)
         p = pmf[k]
-        surv = 1 - np.cumsum(p) + p  # P(D >= d), d = 1..max_d
+        surv = 1 - np.cumsum(p) + p
         hazard = p / np.maximum(surv, 1e-12)
         drows.append({"state": k, "top_symbols": names[k],
                       "hmm_mean": (np.arange(1, max_d + 1) * g).sum(),

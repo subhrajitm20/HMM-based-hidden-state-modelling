@@ -1,25 +1,3 @@
-"""Experiment 01: two open parser decisions (see dev_docs/02_parser_revamp.md).
-
-D1  Should a search that finds nothing ("No matches found") count as an error?
-      err       -> inspect+err (current behaviour)
-      ok        -> inspect+ok
-      separate  -> its own category
-D3  What should `any_test_passed` mean?
-      suite     -> a test suite reported passing tests (pytest/unittest)  (current)
-      msg       -> suite OR the agent's script printed a success message
-      clean     -> any test/execute step that ran without an error
-
-Evidence used (TRAINING SPLITS ONLY: hmm_train + clf_train; val/test untouched):
-  1. Behaviour: what does the agent do right after the step? (next-action distribution,
-     Jensen-Shannon distance between categories). Tells us what the step *means* to the agent.
-  2. Outcome: does the event relate to failure like an error does or like a success does?
-     (logistic regression on counts in the first t steps, coefficients with issue-level
-     bootstrap CIs).
-  3. Prediction: 5-fold issue-grouped CV AUROC of the behaviour-feature logistic regression
-     when only the variant changes.
-
-Writes results/experiments/exp01_*.csv and prints a summary.
-"""
 import argparse
 from collections import Counter
 
@@ -51,7 +29,6 @@ df = df[df.split.isin(["hmm_train", "clf_train"])].reset_index(drop=True)
 print(f"runs: {len(df):,}  instances: {df.instance_id.nunique():,}  "
       f"success rate: {df.target.mean():.3f}")
 
-# --------------------------------------------------------------------- 1. behaviour
 def step_kind(a, e, nm):
     if a == "inspect":
         return "inspect:no_match" if nm else ("inspect:err" if e else "inspect:ok")
@@ -78,7 +55,6 @@ js = {f"JS(no_match, {k})": jensenshannon(dist("inspect:no_match"), dist(k), bas
       for k in ["inspect:ok", "inspect:err"]}
 js["JS(inspect:ok, inspect:err)"] = jensenshannon(dist("inspect:ok"), dist("inspect:err"), base=2)
 
-# test step variants: what follows a suite pass / a success message / a silent clean run?
 def test_kind(a, e, tp, sm):
     if a != "test":
         return None
@@ -97,7 +73,6 @@ beh_t = pd.DataFrame({k: (lambda c: np.array([c[a] for a in ACTIONS], float) / s
                       for k, c in nxt_t.items()}, index=[f"next={a}" for a in ACTIONS]).T
 beh_t["n"] = [sum(nxt_t[k].values()) for k in beh_t.index]
 
-# --------------------------------------------------------------- feature builder
 def features(row, t, nomatch_mode, pass_mode):
     acts, errs = row.actions[:t], np.array(row.errors[:t], bool)
     nm = np.array(row.no_match[:t], bool)
@@ -140,7 +115,6 @@ def cv_auroc(X, y, groups):
 
 
 def boot_coef(X, y, groups, names, n_boot):
-    """Standardised logistic coefficients (positive = more FAILURE), issue-level bootstrap."""
     uniq = np.unique(groups)
     idx_by_g = pd.Series(np.arange(len(groups))).groupby(groups).apply(np.array)
     coefs = []
@@ -158,10 +132,9 @@ def boot_coef(X, y, groups, names, n_boot):
 rows_pred, rows_coef, rows_pass = [], [], []
 for t in PREFIXES:
     alive = df[df.n_steps > t].reset_index(drop=True)
-    y = (~alive.target).to_numpy()          # positive class = FAILURE
+    y = (~alive.target).to_numpy()
     g = alive.instance_id.to_numpy()
 
-    # 2. outcome association of the three inspect outcomes (counts in the first t steps)
     cnt = np.array([[sum(1 for a, e, n in zip(r.actions[:t], r.errors[:t], r.no_match[:t])
                          if a == "inspect" and cond(e, n))
                      for cond in (lambda e, n: not e,
@@ -172,11 +145,10 @@ for t in PREFIXES:
     cf = boot_coef(cnt, y, g, names, args.n_boot).assign(t=t)
     rows_coef.append(cf)
 
-    # 3. predictive value of every variant
     for nm_mode in ["err", "ok", "separate"]:
         for pass_mode in ["suite", "msg", "clean"]:
             if nm_mode != "err" and pass_mode != "suite":
-                continue                    # vary one decision at a time
+                continue
             F = pd.DataFrame([features(r, t, nm_mode, pass_mode) for r in alive.itertuples()])
             m, s = cv_auroc(F.to_numpy(float), y, g)
             rows_pred.append({"t": t, "no_match_as": nm_mode, "test_passed_def": pass_mode,
