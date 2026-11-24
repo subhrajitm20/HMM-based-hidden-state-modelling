@@ -12,6 +12,7 @@ venv/
 /data/processed/
 /models/
 /results/
+/report/
 !/results/.gitkeep
 
 # OS / editor
