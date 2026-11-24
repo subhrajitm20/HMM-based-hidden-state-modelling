@@ -89,6 +89,13 @@ side. Done items are documented in `dev_docs/11`; legacy `05` and its helpers ar
       state stability across seeds; better initialisation (k-means on symbol windows or
       state splitting). Then tuned-vs-tuned comparisons, pre-declared, confirmed once on
       val *(C8; `docs/PROGRESS.md` Q2)*
+- [x] **8a. Integrate the `parallel_dev` line** (Subhrajit's E0–E7, 2026-11-23,
+      `dev_docs/16`): runnable snapshot in `archive/parallel_dev/`, history kept by an
+      `-s ours` merge, replication table (REPORT_MATERIAL §11c), parser and split
+      differences measured, distinctness check ported (`state_match.py`)
+- [ ] **8b. Re-check parallel_dev's K = 14 under the protocol** (`dev_docs/16` §4):
+      `k14_check.yaml` (CV, 3 seeds, K = 14 vs 8) and `exp04_k14_modes.py` (distinctness,
+      seed stability, do the 14 named modes reproduce on main's data). Set up; not run yet
 - [~] *(skipped for the course submission, 2026-11-22)* **9. Imbalance check for the HMM**: does a success-balanced `hmm_train` sample give
       more or different success-side states? (`docs/PROGRESS.md` Q1)
 - [~] *(skipped for the course submission, 2026-11-22)* **10. Speed**: vectorise `behavior_features` (currently `iterrows`) *(E12)*

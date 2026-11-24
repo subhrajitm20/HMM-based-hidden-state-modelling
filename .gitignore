@@ -28,3 +28,9 @@ Thumbs.db
 /localpy.sh
 /localpy.ps1
 /.deps/
+
+# Archived parallel_dev line: its scripts write here when re-run (snapshots are committed
+# under results_snapshot/ and models_snapshot/ instead)
+/archive/parallel_dev/data/
+/archive/parallel_dev/models/
+/archive/parallel_dev/results/

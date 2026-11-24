@@ -352,6 +352,38 @@ seed 0's paired difference is +0.002.)
   while AUROC doesn't.
 - My `tuned_comparison` run (still going) covers the other families (class-HMM, rich,
   HSMM incl. a K = 24 capacity control, LDS, C, trees).
+- K = 14 was not in Omkar's grid. `configs/experiments/k14_check.yaml` (CV, 3 seeds:
+  K = 14 vs 8) and `scripts/experiments/exp04_k14_modes.py` (distinctness, stability, and
+  whether the 14 named modes reproduce on main's data) re-check it under the protocol
+  (`dev_docs/16` §4). *Results pending.*
+
+## 11c. Independent replication: the `parallel_dev` line (Subhrajit; `archive/parallel_dev`, `dev_docs/16`)
+
+A second pipeline, built in parallel with a different parser (10 symbols), its own splits,
+K = 14, balanced LR weights, and val-based evaluation (exploratory, experiments E0–E7),
+reached the same conclusions wherever it asked the same question:
+
+| finding | parallel_dev (val) | main (protocol) |
+|---|---|---|
+| HMM features add to behaviour counts, t = 10 | +0.023 [+0.005, +0.039] | CV +0.014; val +0.021 |
+| hidden states ≈ Markov / n-grams | yes (E5, E6) | yes (§7) |
+| that gain within issue, t = 10 | −0.006 [−0.026, +0.010] | −0.010 [−0.027, +0.007] |
+| within-issue AUROC at t = 10 | .599 | ≈ .59 |
+| class-conditional generative models | no gain (separate HMMs) | worse (shared-emission cchmm) |
+| traps | broken-edit loop, lost searching + 5 more sticky loops | broken-edit loop, lost searching |
+| better likelihood ≠ better prediction | HMM LL −1.03 vs Markov −1.22, same AUROC | §4e, §11a |
+
+Its extra contributions:
+- **a second manual parser-validation round** (9 rule fixes, 2.75% of steps; round 2
+  clean);
+- **14 named modes** (7 normal-work modes and 7 sticky loops, the strongest failed:solved
+  ratios being stuck searching 22× and lost searching 14×;
+  `archive/parallel_dev/docs/hmm_modes.md`);
+- the K = 14 choice by mode distinctness.
+
+The two pipelines differ on 1.0% of steps. The splits share 520/539 val and 515/539 test
+issues; 22 of main's test issues were in parallel_dev's train/val, so its models are never
+used on main's test.
 
 ## 12. Limitations to state
 
@@ -367,6 +399,9 @@ seed 0's paired difference is +0.002.)
   ANSI colour stripping, `File exists` as an edit error, `markdown`/`pandoc` = test,
   browsers = inspect, a finer `usage:` rule. They are small; round 1 changed 2.75% of
   steps, most of which main already has. The report should describe main's parser.
+  Measured on 3,000 runs (`dev_docs/16` §2): the parsers differ on 1.01% of steps (main
+  flags more test/inspect errors) plus 0.29% `idle`; the parallel_dev-only rules touch
+  ≈ 0.05% of steps.
 - The neural nets are the most accurate but explain nothing by themselves; the HMM (the
   broken-edit trap) is the explanation.
 
@@ -374,4 +409,5 @@ seed 0's paired difference is +0.002.)
 
 - **9b:** latent-state zoo results.
 - **9c:** tuned comparison.
+- **11b:** the K = 14 re-check (`k14_check`, `exp04`).
 - Done: val confirmation (not met, narrowly) and the single test run (primary claim met).

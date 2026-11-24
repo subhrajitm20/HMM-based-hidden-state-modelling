@@ -1,0 +1,11 @@
+{
+  "K": 14,
+  "train_runs": 27016,
+  "train_ll_per_step": -1.0443933741028635,
+  "val_ll_per_step": -1.0262508998574957,
+  "bic": 1446717.1659305035,
+  "n_params": 321,
+  "em_iters": 72,
+  "chosen_by": "fixed by hand (hmm.n_states)",
+  "model_file": "hmm_K14_full.npz"
+}

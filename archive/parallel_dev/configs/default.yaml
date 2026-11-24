@@ -1,0 +1,44 @@
+# Baseline configuration. Copy to configs/<name>.yaml for experiments and pass
+# --config configs/<name>.yaml to any script.
+seed: 0
+
+paths:
+  raw: data/raw
+  processed: data/processed
+  models: models
+  results: results
+
+data:
+  repo_id: nebius/SWE-agent-trajectories
+  shards: null          # which of the 12 parquet shards to use; null = all (~1.1 GB)
+  max_runs: null        # optional stratified subsample (by instance) after parsing
+  min_steps: 2          # drop runs with fewer parsed steps
+
+split:
+  test: 0.15
+  val: 0.15
+  hmm_frac_of_train: 0.5   # rest of train goes to clf_train
+
+hmm:
+  # n_states_grid: [4, 6, 8, 10, 12, 14, 16, 20]
+  n_states_grid: [14]
+  n_iter: 100
+  tol: 1.0e-4
+  n_init: 5
+  pseudocount: 0.01
+  max_train_runs: 8000     # cap for speed; null = use all hmm_train runs
+  max_len: 150             # truncate very long runs for HMM training only
+  select_by: val_loglik    # or: bic   (only used when n_states is null)
+  n_states: 14             # chosen K, fixed by hand (see results/k_comparison.csv); null = pick by select_by
+  refit_full: true         # refit the chosen K on ALL hmm_train runs -> models/hmm_best.npz
+
+early:
+  prefixes: [3, 5, 10, 15, 20, 30]
+  C: 1.0
+  normalize_within_model: true
+  n_boot: 1000             # issue-level bootstrap resamples for confidence intervals (05b)
+
+class_conditional:         # step 6: one HMM / Markov chain per outcome (generative classifier)
+  n_states: 14             # K of each class HMM
+  fit_on: hmm_train        # labelled runs the class models are fitted on (never clf_train)
+  max_train_runs_per_class: null   # optional cap for speed; null = all

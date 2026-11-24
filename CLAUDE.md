@@ -65,6 +65,8 @@ src/hmm_agents/
   runner.py                 protocol runner: cv / val / test, leakage check, provenance
   evaluate.py               model-agnostic harness: predictions table -> metrics with
                             issue-bootstrap CIs, cohorts, paired diffs, stopping trade-off
+  state_match.py            compare HMM fits by their states: distinctness (rare / duplicate
+                            modes), cross-fit matching (ported from parallel_dev; dev_docs/16)
   viz.py                    figures
 scripts/00_make_splits.py   run ONCE: writes configs/splits.csv (refuses to overwrite)
 scripts/01..04_*.py         download -> preprocess -> train HMM -> interpret (03/04: HMM
@@ -78,14 +80,17 @@ scripts/compare.py          paired comparison of any two <exp_dir>:<method>
 scripts/validate_parser.py  writes docs/parser_validation.md (20-run sheet to check by hand)
 scripts/experiments/        one-off experiments (expNN_*.py), output to results/experiments/
 tests/                      pytest; HMM checked against brute force and hmmlearn; parser cases
-dev_docs/                   numbered design log (00 intro, 01 setup, 02 parser, 03 first run, 04 frozen splits, 05 baseline, 06 eval harness, 07 calibration + restarts, 08 trap history, 09 model interface + runner, 10 CV confirmation, 11 readiness, 12 HMM vs n-gram, 13 within-issue AUROC, 14 model zoo, 15 neural models, …)
+dev_docs/                   numbered design log (00 intro, 01 setup, 02 parser, 03 first run, 04 frozen splits, 05 baseline, 06 eval harness, 07 calibration + restarts, 08 trap history, 09 model interface + runner, 10 CV confirmation, 11 readiness, 12 HMM vs n-gram, 13 within-issue AUROC, 14 model zoo, 15 neural models, 16 parallel_dev integration, …)
 docs/EXPERIMENT_LOG.md      index of every experiment run + outcome (add a row for each run)
+archive/parallel_dev/       frozen, runnable snapshot of the parallel_dev branch (E0-E7: 10-symbol
+                            parser, K = 14, val-based; exploratory). Own package: run with
+                            PYTHONPATH=archive/parallel_dev/src, never pip install it (README)
 logs/experiment_runs.log    written by the runner: one line per scored run (committed)
 data/ models/ results/      generated, git-ignored; experiments in results/<exp>/<split>/
 ```
 
 Run things with `.venv/bin/python` (Python 3.14 venv, package installed with `pip install -e .`).
-`pytest` runs 113 tests in about 10 s. `02_preprocess.py` on all shards takes about 2 min.
+`pytest` runs 131 tests in about 15 s (`tests/` only; `test_neural.py` needs torch). `02_preprocess.py` on all shards takes about 2 min.
 
 ## Vocabulary
 
@@ -227,6 +232,9 @@ LRs used `class_weight="balanced"` up to dev_docs/06 (Brier worse than prior); n
 FeatureLR default is `class_weight: null` (calibrated), dev_docs/07.
 
 ## Gotchas
+
+- **Windows is case-insensitive:** `archive/parallel_dev/docs/experiment_log.md` must never be
+  checked out as `docs/experiment_log.md`; that is the same file as `docs/EXPERIMENT_LOG.md`.
 
 - **Memory: the machine has 14 GB, and each experiment process needs ~1–3 GB.** Running
   ~18 at once triggered the OOM killer and crashed the machine (2026-11-22; earlier
